@@ -82,14 +82,14 @@ describe("Upload security: Magic Bytes & SVG DOMPurify sanitization", () => {
   });
 });
 
-describe("Restore security: SQLite format 3 header check", () => {
-  it("accepts valid SQLite 3 header and rejects arbitrary bytes", async () => {
+describe("Restore security: SQLite header is only a prefilter", () => {
+  it("rejects header-only/truncated buffers and arbitrary bytes", async () => {
     const { isValidSqliteFormat } = await import("@/app/api/restore/route");
-    const validHeader = Buffer.concat([
+    const headerOnly = Buffer.concat([
       Buffer.from("SQLite format 3\0", "latin1"),
       Buffer.alloc(84),
     ]);
-    expect(isValidSqliteFormat(validHeader)).toBe(true);
+    expect(isValidSqliteFormat(headerOnly)).toBe(false);
     expect(isValidSqliteFormat(Buffer.from("corrupted database file"))).toBe(false);
   });
 });

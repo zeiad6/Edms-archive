@@ -1,9 +1,12 @@
 import fs from "node:fs/promises";
-import { existsSync, mkdirSync, copyFileSync, readdirSync, statSync, rmSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import path from "node:path";
+import { randomBytes } from "node:crypto";
 import { sql } from "drizzle-orm";
-import { db, client, databaseUrl, applyConnectionPragmas } from "@/db";
+import { db, client, dbReady } from "@/db";
 import { APP_VERSION } from "@/lib/version";
+import { resolveRuntimePaths } from "@/lib/runtime-paths";
+import { validateSqliteDatabaseFile } from "@/lib/sqlite-validation";
 
 /**
  * Target SQLite `PRAGMA user_version` schema level.
@@ -13,8 +16,9 @@ import { APP_VERSION } from "@/lib/version";
  *   1 — Base tables + indexes + users auth columns (username, password_hash, must_change_password)
  *   2 — Document soft-delete (deleted_at, deleted_by_id) & metadata columns (keywords, source, notes, doc_type, doc_type_id)
  *   3 — Additive documents.ocr_text column + repair literal 'CURRENT_TIMESTAMP' strings + doc_type_id backfill
+ *   4 — Revocable server-side sessions with effective user, real actor and expiry
  */
-export const TARGET_SCHEMA_VERSION = 3;
+export const TARGET_SCHEMA_VERSION = 4;
 export const MAX_PRE_UPGRADE_SNAPSHOTS = 5;
 
 export interface AppVersionRecord {
@@ -37,19 +41,13 @@ export interface SnapshotInfo {
  * or `EDMS_DATA_DIR`.
  */
 export function resolveDataPaths(): { dataDir: string; dbFile: string; backupsDir: string; versionFile: string } {
-  let dbFile: string;
-  if (databaseUrl.startsWith("file:")) {
-    const raw = databaseUrl.slice("file:".length);
-    dbFile = path.resolve(raw);
-  } else if (process.env.EDMS_DATA_DIR) {
-    dbFile = path.join(path.resolve(process.env.EDMS_DATA_DIR), "edms.db");
-  } else {
-    dbFile = path.join(process.cwd(), "data", "edms.db");
-  }
-  const dataDir = path.dirname(dbFile);
-  const backupsDir = path.join(dataDir, "backups", "pre-upgrade");
-  const versionFile = path.join(dataDir, "app-version.json");
-  return { dataDir, dbFile, backupsDir, versionFile };
+  const { dataDir, dbFile } = resolveRuntimePaths();
+  return {
+    dataDir,
+    dbFile,
+    backupsDir: path.join(dataDir, "backups", "pre-upgrade"),
+    versionFile: path.join(dataDir, "app-version.json"),
+  };
 }
 
 /**
@@ -154,36 +152,50 @@ export async function prunePreUpgradeSnapshots(
 }
 
 /**
- * Create an atomic pre-upgrade snapshot using `VACUUM INTO`, falling back to
- * WAL checkpoint + file copy if needed. Prunes older snapshots beyond 5.
+ * Create and independently validate an atomic online snapshot. VACUUM INTO is
+ * mandatory: a raw DB/WAL copy or an unchecked checkpoint can omit committed
+ * WAL-resident rows, so every failure aborts the operation.
  */
 export async function createPreUpgradeSnapshot(fromVersionLabel?: string): Promise<string | null> {
+  await dbReady;
   const { dbFile, backupsDir } = resolveDataPaths();
-  if (!existsSync(dbFile)) return null;
+  let liveStat: import("node:fs").Stats;
   try {
-    const st = await fs.stat(dbFile);
-    if (st.size === 0) return null;
-  } catch {
-    return null;
+    liveStat = await fs.stat(dbFile);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
   }
+  if (!liveStat.isFile() || liveStat.size === 0) return null;
 
   await fs.mkdir(backupsDir, { recursive: true });
   const versionTag = (fromVersionLabel || APP_VERSION).replace(/[^a-zA-Z0-9._-]/g, "_");
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-  const fileName = `edms-pre-v${versionTag}-${stamp}.db`;
+  const unique = randomBytes(6).toString("hex");
+  const fileName = `edms-pre-v${versionTag}-${stamp}-${unique}.db`;
   const snapshotPath = path.join(backupsDir, fileName);
+  const temporaryPath = path.join(backupsDir, `.${fileName}.${unique}.tmp`);
+  let published = false;
 
   try {
-    const escapedPath = snapshotPath.replace(/\\/g, "/").replace(/'/g, "''");
+    const escapedPath = temporaryPath.replace(/\\/g, "/").replace(/'/g, "''");
     await client.execute(`VACUUM INTO '${escapedPath}'`);
-  } catch {
-    // Fallback if VACUUM INTO is unsupported or target exists: checkpoint + copy
-    try {
-      await client.execute("PRAGMA wal_checkpoint(TRUNCATE)");
-    } catch {
-      /* ignore */
+    await validateSqliteDatabaseFile(temporaryPath, TARGET_SCHEMA_VERSION);
+    await fs.rename(temporaryPath, snapshotPath);
+    published = true;
+  } catch (error) {
+    throw new Error(
+      `Verified VACUUM INTO snapshot failed: ${error instanceof Error ? error.message : String(error)}`,
+      { cause: error },
+    );
+  } finally {
+    if (!published) {
+      await Promise.all([
+        fs.rm(temporaryPath, { force: true }),
+        fs.rm(`${temporaryPath}-wal`, { force: true }),
+        fs.rm(`${temporaryPath}-shm`, { force: true }),
+      ]).catch(() => undefined);
     }
-    await fs.copyFile(dbFile, snapshotPath);
   }
 
   await prunePreUpgradeSnapshots(backupsDir, MAX_PRE_UPGRADE_SNAPSHOTS);
@@ -191,36 +203,14 @@ export async function createPreUpgradeSnapshot(fromVersionLabel?: string): Promi
 }
 
 /**
- * Restore a pre-upgrade snapshot back into the active database after a failed
- * migration. Uses SQLite tables reconstruction on the open connection and also
- * copies the file back so both in-process and next-boot state are clean.
+ * Compatibility stub only. File replacement is exclusively an offline boot
+ * operation; copying bytes over the open shared client can destroy live WAL data.
  */
 export async function rollbackFromPreUpgradeSnapshot(snapshotPath: string): Promise<void> {
-  const { dbFile } = resolveDataPaths();
-  if (!snapshotPath || !existsSync(snapshotPath)) return;
-
-  try {
-    await client.execute("ROLLBACK");
-  } catch {
-    /* no active transaction */
-  }
-
-  try {
-    // Checkpoint and overwrite main DB from the clean snapshot using ATTACH + copy or file copy
-    await client.execute("PRAGMA wal_checkpoint(TRUNCATE)");
-  } catch {
-    /* ignore */
-  }
-
-  try {
-    // Copy snapshot bytes over the main dbFile and remove any -wal/-shm
-    copyFileSync(snapshotPath, dbFile);
-    rmSync(`${dbFile}-wal`, { force: true });
-    rmSync(`${dbFile}-shm`, { force: true });
-    await applyConnectionPragmas();
-  } catch (err) {
-    console.error("[upgrade] failed to restore snapshot file:", err);
-  }
+  void snapshotPath;
+  throw new Error(
+    "Online snapshot rollback is unsafe and disabled; stage the snapshot and apply it while the server is stopped",
+  );
 }
 
 /**
@@ -253,55 +243,12 @@ export async function listPreUpgradeSnapshots(): Promise<SnapshotInfo[]> {
 }
 
 /**
- * Synchronous helper for Electron main process (before Next.js starts):
- * checks `data/app-version.json` and creates a file-level pre-upgrade copy of
- * `edms.db` if an upgrade is about to happen.
+ * @deprecated Raw synchronous DB/WAL copies are not a safe snapshot protocol.
+ * Use createPreUpgradeSnapshot while online, or Electron's verified offline
+ * checkpoint/copy protocol before any database client has been opened.
  */
 export function ensurePreUpgradeBackupSync(dataDir: string, currentVersion: string): string | null {
-  try {
-    const dbFile = path.join(dataDir, "edms.db");
-    if (!existsSync(dbFile) || statSync(dbFile).size === 0) return null;
-
-    const versionFile = path.join(dataDir, "app-version.json");
-    let recordedVersion = "1.0.0";
-    let recordedSchema = 0;
-    if (existsSync(versionFile)) {
-      try {
-        const parsed = JSON.parse(readFileSync(versionFile, "utf8"));
-        if (typeof parsed.version === "string") recordedVersion = parsed.version;
-        if (typeof parsed.schemaVersion === "number") recordedSchema = parsed.schemaVersion;
-      } catch {
-        /* treat as legacy */
-      }
-    }
-
-    if (compareSemver(currentVersion, recordedVersion) <= 0 && recordedSchema >= TARGET_SCHEMA_VERSION) {
-      return null;
-    }
-
-    const backupsDir = path.join(dataDir, "backups", "pre-upgrade");
-    mkdirSync(backupsDir, { recursive: true });
-    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-    const snapName = `edms-pre-v${recordedVersion.replace(/[^a-zA-Z0-9._-]/g, "_")}-${stamp}.db`;
-    const snapPath = path.join(backupsDir, snapName);
-    copyFileSync(dbFile, snapPath);
-    if (existsSync(`${dbFile}-wal`)) {
-      copyFileSync(`${dbFile}-wal`, `${snapPath}-wal`);
-    }
-
-    // Prune > 5 snapshots
-    const files = readdirSync(backupsDir)
-      .filter((f) => f.endsWith(".db"))
-      .map((f) => ({ f, full: path.join(backupsDir, f), mtime: statSync(path.join(backupsDir, f)).mtimeMs }))
-      .sort((a, b) => b.mtime - a.mtime || b.f.localeCompare(a.f));
-    for (const old of files.slice(MAX_PRE_UPGRADE_SNAPSHOTS)) {
-      rmSync(old.full, { force: true });
-      rmSync(`${old.full}-wal`, { force: true });
-      rmSync(`${old.full}-shm`, { force: true });
-    }
-    return snapPath;
-  } catch (err) {
-    console.error("[upgrade-sync] pre-upgrade backup failed:", err);
-    return null;
-  }
+  void dataDir;
+  void currentVersion;
+  throw new Error("Raw synchronous pre-upgrade copies are disabled; use a verified snapshot protocol");
 }

@@ -1,8 +1,7 @@
 import { unlink } from "node:fs/promises";
-import { db, applyConnectionPragmas } from "@/db";
+import { db, dbReady, applyConnectionPragmas } from "@/db";
 import { auditLogs, documents, documentTags, documentVersions } from "@/db/schema";
 import { resolveKey } from "@/lib/server";
-import { sql } from "drizzle-orm";
 
 /**
  * Remove storage files written for a request whose DB write failed. Missing
@@ -23,9 +22,10 @@ export async function removeStoredKeys(keys: Array<string | null | undefined>): 
  * rolls back and the files the caller already wrote (`writtenKeys`) are
  * unlinked so no orphan files accumulate on disk.
  *
- * `applyConnectionPragmas()` is called in `finally` so the shared libSQL
- * connection keeps `foreign_keys = ON` and `busy_timeout = 5000` after the
- * transaction closes.
+ * The shared connection is configured and verified before the transaction.
+ * `applyConnectionPragmas()` is called in `finally` so it still has
+ * `foreign_keys = ON` and `busy_timeout = 5000` after the transaction closes.
+ * PRAGMA foreign_keys is deliberately never issued inside the transaction.
  */
 export async function insertDocumentWithFirstVersion(input: {
   doc: typeof documents.$inferInsert;
@@ -40,10 +40,9 @@ export async function insertDocumentWithFirstVersion(input: {
     new Set((input.tagIds ?? []).filter((n) => Number.isInteger(n) && n > 0)),
   );
 
+  await dbReady;
   try {
     const newId = await db.transaction(async (tx) => {
-      await tx.run(sql`PRAGMA foreign_keys = ON`);
-
       const [inserted] = await tx
         .insert(documents)
         .values(doc)

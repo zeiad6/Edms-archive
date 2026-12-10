@@ -19,17 +19,13 @@ interface WalCheckpointRow {
 }
 
 /**
- * Fold the write-ahead log back into `edms.db`. `TRUNCATE` also empties the
- * -wal file, which is what a backup wants: the zip then carries one complete
- * database instead of a database plus a log the restore path has to replay.
+ * Fold the write-ahead log back into the configured database. Runs on the app's
+ * shared connection on purpose: a throwaway connection has to compete with this
+ * process for the same lock and cannot truncate a WAL the app is still writing.
  *
- * Runs on the app's shared connection on purpose: a throwaway connection has
- * to compete with this process for the same lock, and it cannot truncate a
- * WAL the app is still writing.
- *
- * Never throws: a busy checkpoint is normal while a request is writing, and
- * the backup must still be produced. `null` means the checkpoint could not be
- * attempted at all.
+ * Never throws: `null` means the checkpoint could not be attempted, while
+ * `busy: true` means SQLite attempted it but a reader/writer prevented completion.
+ * Callers must not turn either outcome into a successful maintenance response.
  */
 export async function checkpointWal(
   mode: WalCheckpointMode = "TRUNCATE",
