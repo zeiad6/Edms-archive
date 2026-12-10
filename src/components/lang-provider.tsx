@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, useTransition } from "react";
 import type { ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { setLang as setModuleLang, type Lang } from "@/lib/i18n";
@@ -30,16 +30,14 @@ function applyLang(language: Lang) {
 
 export function LangProvider({ children, initialLang }: { children: ReactNode; initialLang: Lang }) {
   const router = useRouter();
-  const [lang, setLangState] = useState<Lang>(initialLang);
-  const [isPending, startTransition] = useTransition();
-  const initialized = useRef(false);
-
-  // The cookie-derived server language is the only initialization authority.
-  // Synchronize the legacy translation module before descendants render.
-  if (!initialized.current) {
+  const [lang, setLangState] = useState<Lang>(() => {
+    // The cookie-derived server language is the only initialization authority.
+    // Initialize the legacy translation module once before descendants render,
+    // without reading or writing a React ref during render.
     setModuleLang(initialLang);
-    initialized.current = true;
-  }
+    return initialLang;
+  });
+  const [isPending, startTransition] = useTransition();
 
   useEffect(() => {
     setModuleLang(initialLang);

@@ -194,6 +194,7 @@ export function Shell({
 
   useEffect(() => {
     if (!open || !isMobile) return;
+    const menuButton = menuButtonRef.current;
     const previousFocus = document.activeElement as HTMLElement | null;
     const frame = requestAnimationFrame(() => closeSidebarButtonRef.current?.focus());
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -222,12 +223,13 @@ export function Shell({
       cancelAnimationFrame(frame);
       document.removeEventListener("keydown", handleKeyDown);
       if (previousFocus?.isConnected) previousFocus.focus();
-      else menuButtonRef.current?.focus();
+      else menuButton?.focus();
     };
   }, [open, isMobile]);
 
   useEffect(() => {
     if (!menuOpen) return;
+    const accountButton = accountButtonRef.current;
     const previousFocus = document.activeElement as HTMLElement | null;
     const frame = requestAnimationFrame(() => {
       accountPanelRef.current?.querySelector<HTMLElement>("button, input, a[href]")?.focus();
@@ -243,7 +245,7 @@ export function Shell({
       cancelAnimationFrame(frame);
       document.removeEventListener("keydown", handleKeyDown);
       if (previousFocus?.isConnected) previousFocus.focus();
-      else accountButtonRef.current?.focus();
+      else accountButton?.focus();
     };
   }, [menuOpen]);
 

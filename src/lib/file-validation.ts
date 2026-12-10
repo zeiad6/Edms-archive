@@ -1,4 +1,5 @@
 import DOMPurify from "dompurify";
+import { JSDOM } from "jsdom";
 import { extFromName, mimeFromExt } from "@/lib/format";
 
 export const MAX_DOCUMENT_FILE_SIZE = 50 * 1024 * 1024; // 50 MB
@@ -93,24 +94,15 @@ export function validateMagicBytes(bytes: Buffer, ext: string): boolean {
 
 /** Sanitize SVG markup before it is persisted or served from application storage. */
 export async function sanitizeSvgBytes(bytes: Buffer): Promise<Buffer> {
-  let raw = bytes.toString("utf8");
-  try {
-    if (typeof DOMPurify.sanitize === "function") {
-      raw = DOMPurify.sanitize(raw, {
-        USE_PROFILES: { svg: true, svgFilters: true },
-        FORBID_TAGS: ["script", "foreignObject", "iframe", "object", "embed"],
-      });
-    }
-  } catch {
-    // The defense-in-depth stripping below still applies if the DOM backend is unavailable.
-  }
-  raw = raw
-    .replace(/<script[\s\S]*?<\/script>/gi, "")
-    .replace(/<script[^>]*\/?>/gi, "")
-    .replace(/<foreignObject[\s\S]*?<\/foreignObject>/gi, "")
-    .replace(/\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
-    .replace(/(?:href|xlink:href)\s*=\s*(?:"\s*javascript:[^"]*"|'\s*javascript:[^']*')/gi, "");
-  return Buffer.from(raw, "utf8");
+  // DOMPurify needs a real DOM to parse HTML/SVG safely. A regular-expression
+  // fallback is not a sanitizer: malformed tags, split attributes and alternate
+  // script forms can bypass it. Any parser/sanitizer failure rejects the upload.
+  const window = new JSDOM("").window;
+  const sanitized = DOMPurify(window).sanitize(bytes.toString("utf8"), {
+    USE_PROFILES: { svg: true, svgFilters: true },
+    FORBID_TAGS: ["script", "foreignObject", "iframe", "object", "embed"],
+  });
+  return Buffer.from(sanitized, "utf8");
 }
 
 /** Apply the same signature and SVG policy to initial and version uploads. */

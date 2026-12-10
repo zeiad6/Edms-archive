@@ -79,3 +79,12 @@ No `npm audit fix --force` is permitted. The lockfile must be regenerated determ
 ## Release decision and residual-risk register
 
 At baseline, S-01 through S-15 and the critical dependency audit are unresolved release blockers. Physical scanner support, cross-browser camera behavior, publisher signing, actual v1.1.0 historical release-gate execution, and claims of complete v1.0.0–v1.0.7 zero-data-loss compatibility remain unverified. Any intentionally accepted residual risk needs an owner, written rationale, compensating control, expiry, and an explicit release decision; it must not be hidden by a green unrelated test.
+
+## Verification log and retained dependency risk
+
+- Baseline `48399543811`: TypeScript/ESLint/tests passed; production audit failed and build was skipped.
+- Stage-one `48449736369`: production audit passed; full tooling audit, repository validation, seed check, and the original CycloneDX invocation failed.
+- Integrated `48478004821`: production and full-tree audits, CodeQL, secret scanning, and SBOM passed. TypeScript and the isolated seed check failed and are addressed in subsequent commits. This is not yet a full release-gate pass.
+- Retained moderate risk: `GHSA-c6wh-w8c3-cv3g` is reported through `electron-winstaller` → `temp` → `rimraf` → `glob`. The product packages NSIS only; the Squirrel Windows path is not invoked. The affected code is build-time optional packaging tooling rather than a document-serving runtime path. Mitigation: keep that path disabled, retain the advisory in CI inventory, and update when a compatible parent release is verified instead of forcing a breaking downgrade. Owner: ZeidexSoft. Review: before the next stable release and every weekly scheduled security run.
+
+No Authenticode secret was configured when these runs were inspected. Stable publication therefore remains blocked independently of dependency results.

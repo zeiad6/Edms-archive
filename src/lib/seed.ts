@@ -311,11 +311,7 @@ const MIGRATIONS: NumberedMigration[] = [
       await client.execute(`CREATE VIRTUAL TABLE IF NOT EXISTS documents_fts USING fts5(
         title, description, content_text, ocr_text, content='documents', content_rowid='id'
       )`);
-      await client.execute("DELETE FROM documents_fts");
-      await client.execute(`
-        INSERT INTO documents_fts(rowid, title, description, content_text, ocr_text)
-        SELECT id, title, description, content_text, ocr_text FROM documents
-      `);
+      await client.execute("INSERT INTO documents_fts(documents_fts) VALUES('rebuild')");
       await client.execute(`CREATE TRIGGER IF NOT EXISTS documents_fts_ai AFTER INSERT ON documents BEGIN
         INSERT INTO documents_fts(rowid, title, description, content_text, ocr_text)
         VALUES (new.id, new.title, new.description, new.content_text, new.ocr_text);
