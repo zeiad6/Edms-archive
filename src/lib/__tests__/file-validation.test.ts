@@ -13,7 +13,7 @@ describe("document signature and SVG sanitization", () => {
     expect(result).toContain("<svg");
     expect(result).toContain("Contract");
     expect(result).not.toMatch(/<script|onload|foreignObject|iframe|javascript:/i);
-    expect(validateMagicBytes(result, "svg")).toBe(true);
+    expect(validateMagicBytes(Buffer.from(result), "svg")).toBe(true);
   });
 
   it("rejects fake PDFs and unsafe sanitized SVG remnants", async () => {

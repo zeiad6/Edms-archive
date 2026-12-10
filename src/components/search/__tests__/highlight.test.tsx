@@ -34,7 +34,7 @@ describe("advanced-search highlighting", () => {
     const html = renderToStaticMarkup(<Highlight text="تقرير المستند الرسمي" query="تقرير -مسودة" />);
     expect(html).toContain("<mark");
     expect(html).toContain(">تقرير</mark>");
-    expect(html.replace(/<[^>]+>/g, "")).toBe("تقرير المستند الرسمي");
+    expect(html.replaceAll("<mark>", "").replaceAll("</mark>", "")).toBe("تقرير المستند الرسمي");
     expect(getHighlightSegments("draft record", "record -draft").filter((part) => part.match)).toEqual([
       { text: "record", match: true },
     ]);
