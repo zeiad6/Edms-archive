@@ -94,6 +94,12 @@ jobs:
           git commit -m "chore(deps): regenerate lockfile on GitHub Actions"
           git push origin "HEAD:${GITHUB_REF#refs/heads/}"
 
+  e2e:
+    needs: [build]
+    uses: ./.github/workflows/e2e.yml
+    permissions:
+      contents: read
+
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 25
