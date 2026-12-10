@@ -69,7 +69,7 @@ export async function POST(
     return NextResponse.json({ error: "نوع الملف غير مدعوم أو الامتداد مفقود" }, { status: 400 });
   }
 
-  let bytes = Buffer.from(await file.arrayBuffer());
+  let bytes: Buffer = Buffer.from(await file.arrayBuffer());
   if (bytes.length > MAX_DOCUMENT_FILE_SIZE) {
     return NextResponse.json(
       { error: `حجم الملف يتجاوز الحد الأقصى ${MAX_DOCUMENT_FILE_SIZE / 1024 / 1024} ميجابايت` },

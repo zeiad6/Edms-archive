@@ -48,7 +48,7 @@ export function MermaidRenderer({ definition, type, className, id }: MermaidRend
     setError(false);
     host.replaceChildren();
 
-    async function renderDiagram() {
+    async function renderDiagram(host: HTMLDivElement) {
       try {
         const { default: mermaid } = await import("mermaid");
         if (cancelled) return;
@@ -79,7 +79,7 @@ export function MermaidRenderer({ definition, type, className, id }: MermaidRend
       }
     }
 
-    void renderDiagram();
+    void renderDiagram(host);
     return () => {
       cancelled = true;
     };

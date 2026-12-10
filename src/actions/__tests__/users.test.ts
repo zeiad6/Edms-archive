@@ -89,7 +89,7 @@ const mocks = vi.hoisted(() => {
     removeBootstrapCredential: vi.fn(async () => {}),
     get lastInsert() { return lastInsert; },
     get lastUpdate() { return lastUpdate; },
-    seed(u: StoredUser) { store.push({ id: nextId++, ...u }); },
+    seed(u: Omit<StoredUser, "id">) { store.push({ ...u, id: nextId++ }); },
     reset() {
       store.length = 0;
       selectResults.length = 0;
@@ -164,7 +164,7 @@ describe("createUser", () => {
   it("rejects short passwords and duplicate identities", async () => {
     const short = baseCreateForm();
     short.set("password", "1234567");
-    await expect(createUser(short)).rejects.toThrow("كلمة المرور يجب أن تكون 8 أحرف على الأقل");
+    await expect(createUser(short)).rejects.toThrow(/8 أحرف/);
 
     mocks.seed({ username: "ahmed", email: "other@example.com" });
     await expect(createUser(baseCreateForm())).rejects.toThrow("اسم الدخول مستخدم مسبقاً");
