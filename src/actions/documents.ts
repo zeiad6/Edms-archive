@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { access, mkdir, readFile, readdir, rename, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { db } from "@/db";
 import { documents, documentVersions, docTypes, departments, folders } from "@/db/schema";
 import { and, eq, inArray, isNotNull, isNull, or } from "drizzle-orm";
@@ -314,7 +314,7 @@ async function stagePayloadKeysForDeletion(keys: Set<string>): Promise<void> {
   const stagedAt = new Date().toISOString();
   for (const key of keys) {
     const target = deletionRecordPath(key);
-    const temporary = `${target}.${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2)}.tmp`;
+    const temporary = `${target}.${process.pid}.${Date.now()}.${randomBytes(8).toString("hex")}.tmp`;
     const record: StorageDeletionRecord = { key, stagedAt };
     await writeFile(temporary, JSON.stringify(record), "utf8");
     await rename(temporary, target);

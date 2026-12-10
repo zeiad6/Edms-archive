@@ -21,9 +21,9 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: npm
-      - run: npm ci --include=optional
+      - run: npm ci --include=optional --ignore-scripts
       - name: Install Chromium with runner dependencies
-        run: npx playwright install --with-deps chromium
+        run: npx --no-install playwright install --with-deps chromium
       - name: Build production application
         env:
           AUTH_SECRET: build-only-placeholder-not-a-real-secret-0123456789abcdef

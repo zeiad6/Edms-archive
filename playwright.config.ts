@@ -2,7 +2,8 @@ import { defineConfig } from "@playwright/test";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
-export const E2E_DATA_DIR = process.env.E2E_DATA_DIR || join(tmpdir(), `edms-e2e-${process.env.GITHUB_RUN_ID || `local-${Date.now()}`}`);
+const e2eRunId = process.env.GITHUB_RUN_ID || `local-${Date.now()}`;
+export const E2E_DATA_DIR = process.env.E2E_DATA_DIR || join(tmpdir(), `edms-e2e-${e2eRunId}`);
 export const E2E_AUTH_FILE = join(E2E_DATA_DIR, "admin-storage-state.json");
 
 export default defineConfig({
@@ -29,7 +30,7 @@ export default defineConfig({
     storageState: E2E_AUTH_FILE,
   },
   projects: [
-    { name: "setup", testMatch: /.*\.setup\.ts/, use: { storageState: undefined } },
+    { name: "setup", testMatch: /\.setup\.ts$/, use: { storageState: undefined } },
     { name: "chromium", dependencies: ["setup"] },
   ],
   webServer: {
