@@ -51,6 +51,17 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+  security:
+    uses: ./.github/workflows/security.yml
+    permissions:
+      contents: read
+      security-events: write
+
+  database:
+    uses: ./.github/workflows/database-compatibility.yml
+    permissions:
+      contents: read
+
   lockfile:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/engineering/enterprise-modernization'
     runs-on: ubuntu-latest
