@@ -139,6 +139,12 @@ jobs:
           CSC_KEY_PASSWORD: ${{ secrets.WINDOWS_CSC_KEY_PASSWORD }}
         run: npm run electron:pack
 
+      - name: Run real Arabic and English scanned-PDF OCR integration
+        env:
+          EDMS_RUN_REAL_WINDOWS_OCR: 'true'
+          TESSERACT_SRC: 'C:\Program Files\Tesseract-OCR\tesseract.exe'
+        run: npx vitest run src/lib/__tests__/pdf-real-engine-windows.test.ts
+
       - name: Verify artifacts (Latin names, sane size)
         shell: pwsh
         run: |

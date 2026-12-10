@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { promisify } from "node:util";
 import { existsSync } from "node:fs";
 import { unlink } from "node:fs/promises";
@@ -9,7 +10,7 @@ import sharp from "sharp";
 const execFileAsync = promisify(execFile);
 
 /** Raster formats that sharp can preprocess (PDFs are passed through). */
-const RASTER_EXTS = new Set([".jpg", ".jpeg", ".png", ".webp", ".tif", ".tiff", ".bmp", ".gif"]);
+const RASTER_EXTS = new Set([".jpg", ".jpeg", ".png", ".webp", ".tif", ".tiff", ".bmp", ".gif", ".svg"]);
 
 /** Describes a usable Tesseract engine. */
 export interface TessEngine {
@@ -41,6 +42,8 @@ export interface TessDeps {
     args: string[],
     opts: { maxBuffer: number; timeout: number; windowsHide: boolean; env: NodeJS.ProcessEnv }
   ) => Promise<{ stdout: string }>;
+  /** Rasterized PDF pages are already normalized PNGs and skip a second encode. */
+  preprocess?: boolean;
 }
 
 /** Legacy machine-install locations, tried after the bundled engine. */
@@ -154,7 +157,7 @@ export function findTesseract(deps: TessDeps = {}): string {
 export async function runTesseractOcr(filePath: string, deps: TessDeps = {}): Promise<string> {
   const { exe, tessdataDir } = resolveTesseract(deps);
   const exec = deps.execFile ?? execFileAsync;
-  const input = await preprocessForOcr(filePath);
+  const input = deps.preprocess === false ? filePath : await preprocessForOcr(filePath);
   try {
     const args = ["-l", "ara+eng", "--psm", "3"];
     if (tessdataDir) args.unshift("--tessdata-dir", tessdataDir);
@@ -174,7 +177,7 @@ export async function runTesseractOcr(filePath: string, deps: TessDeps = {}): Pr
 async function preprocessForOcr(filePath: string): Promise<string> {
   if (!RASTER_EXTS.has(path.extname(filePath).toLowerCase())) return filePath;
   try {
-    const out = path.join(tmpdir(), `edms-ocr-${Date.now()}.png`);
+    const out = path.join(tmpdir(), `edms-ocr-${process.pid}-${randomUUID()}.png`);
     await sharp(filePath).rotate().grayscale().normalize().png().toFile(out);
     return out;
   } catch {
