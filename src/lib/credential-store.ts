@@ -1,36 +1,28 @@
 /**
- * Remembered-credential storage.
+ * Remembered-username storage. Passwords are deliberately unsupported.
  *
- * Threat model, stated plainly because "encrypted" is a claim that needs one:
+ * Desktop uses Electron safeStorage (DPAPI / Keychain / libsecret) for a fixed
+ * username record. That protects data at rest, but it is not a boundary against
+ * same-origin renderer JavaScript: such script can invoke any exposed bridge.
+ * The desktop bridge therefore has no arbitrary key/decrypt operation and the
+ * main process removes legacy password ciphertext without decrypting it.
  *
- * 1. **In the packaged desktop app this is genuinely secure storage.**
- *    `electron.safeStorage` hands the ciphertext to the OS keychain — DPAPI on
- *    Windows, Keychain on macOS, libsecret/kwallet on Linux. The key never
- *    enters JavaScript, so an XSS bug in the renderer cannot read the
- *    password, only the encrypted blob. That is the strongest thing available
- *    here and it is what the desktop build uses.
- *
- * 2. **In a plain browser it is obfuscation, not security.** Web Crypto gives us
- *    AES-GCM, but a browser cannot keep a decryption secret from the same
- *    JavaScript context that would run the attack, so the key has to live
- *    client-side too. That stops shoulder-surfing, casual disk inspection and
- *    the plaintext leaking into `localStorage` dumps or a synced profile — it
- *    does not stop a determined attacker with script execution on the origin.
- *    The honest description of tier 2 is "not a secure store", which is why the
- *    login screen labels the option as device-local and why the checkbox
- *    defaults to OFF.
- *
- * Either way nothing is written until the user explicitly opts in, and clearing
- * the option destroys the record.
+ * The plain-browser fallback keeps only a username in an AES-GCM envelope. Its
+ * origin-derived key is obfuscation, not protection from script running in the
+ * same origin. No password is accepted, migrated or returned in either tier.
  */
 
 const NS = "edms:remember";
+const USERNAME_KEY = "username";
+const LEGACY_PASSWORD_KEY = "password";
 const KDF_ITERATIONS = 150_000;
+const MAX_USERNAME_UTF8_BYTES = 320;
+const MAX_BROWSER_ENVELOPE_LENGTH = 8192;
 
 export interface SecureBridge {
-  setSecret(key: string, value: string): Promise<boolean>;
-  getSecret(key: string): Promise<string | null>;
-  deleteSecret(key: string): Promise<boolean>;
+  setUsername(value: string): Promise<boolean>;
+  getUsername(): Promise<string | null>;
+  deleteUsername(): Promise<boolean>;
 }
 
 interface ElectronWindow {
@@ -39,16 +31,33 @@ interface ElectronWindow {
 
 function bridge(): SecureBridge | null {
   if (typeof window === "undefined") return null;
-  const w = window as unknown as ElectronWindow;
-  return w.edmsSecure ?? null;
+  return (window as unknown as ElectronWindow).edmsSecure ?? null;
 }
 
-/** True when OS keychain-backed storage is available (packaged desktop app). */
+/** True when the fixed OS-keychain-backed username bridge is present. */
 export function hasSecureStore(): boolean {
   return bridge() !== null;
 }
 
-// ── Browser fallback: PBKDF2 → AES-GCM ─────────────────────────────────────
+function validUsername(value: string): boolean {
+  return (
+    value.length > 0 &&
+    new TextEncoder().encode(value).byteLength <= MAX_USERNAME_UTF8_BYTES &&
+    !/[\u0000-\u001f\u007f]/.test(value)
+  );
+}
+
+function removeBrowserRecord(key: string): boolean {
+  if (typeof window === "undefined") return true;
+  try {
+    localStorage.removeItem(`${NS}:${key}`);
+    return localStorage.getItem(`${NS}:${key}`) === null;
+  } catch {
+    return false;
+  }
+}
+
+// ── Browser fallback: PBKDF2 → AES-GCM, username only ──────────────────────
 
 interface Envelope {
   v: 1;
@@ -72,10 +81,6 @@ function unb64(s: string): Uint8Array {
 }
 
 async function deriveKey(salt: Uint8Array): Promise<CryptoKey> {
-  // The "secret" is a per-origin constant on purpose: it is what stops the
-  // record from being readable by a different app that opens the same profile
-  // directory, and it is documented here as the limit of tier 2 rather than
-  // sold as a secret. Real key custody is tier 1 (OS keychain) above.
   const material = await crypto.subtle.importKey(
     "raw",
     new TextEncoder().encode(`edms-origin-v1:${location.origin}`),
@@ -92,7 +97,8 @@ async function deriveKey(salt: Uint8Array): Promise<CryptoKey> {
   );
 }
 
-async function aesSet(key: string, value: string): Promise<boolean> {
+async function aesSetUsername(value: string): Promise<boolean> {
+  if (!validUsername(value)) return false;
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const aesKey = await deriveKey(salt);
@@ -102,77 +108,97 @@ async function aesSet(key: string, value: string): Promise<boolean> {
     new TextEncoder().encode(value)
   );
   const env: Envelope = { v: 1, salt: b64(salt), iv: b64(iv), ct: b64(ct) };
+  const serialized = JSON.stringify(env);
+  if (serialized.length > MAX_BROWSER_ENVELOPE_LENGTH) return false;
   try {
-    localStorage.setItem(`${NS}:${key}`, JSON.stringify(env));
-    return true;
+    localStorage.setItem(`${NS}:${USERNAME_KEY}`, serialized);
+    return localStorage.getItem(`${NS}:${USERNAME_KEY}`) === serialized;
   } catch {
-    return false; // private mode / quota — caller treats as "not remembered"
+    return false; // private mode / quota — caller treats it as not remembered
   }
 }
 
-async function aesGet(key: string): Promise<string | null> {
+async function aesGetUsername(): Promise<string | null> {
   let raw: string | null;
   try {
-    raw = localStorage.getItem(`${NS}:${key}`);
+    raw = localStorage.getItem(`${NS}:${USERNAME_KEY}`);
   } catch {
     return null;
   }
   if (!raw) return null;
+  if (raw.length > MAX_BROWSER_ENVELOPE_LENGTH) {
+    removeBrowserRecord(USERNAME_KEY);
+    return null;
+  }
   try {
     const env = JSON.parse(raw) as Envelope;
-    if (env.v !== 1) return null;
+    if (
+      env.v !== 1 ||
+      typeof env.salt !== "string" ||
+      typeof env.iv !== "string" ||
+      typeof env.ct !== "string"
+    ) {
+      throw new Error("invalid username envelope");
+    }
     const aesKey = await deriveKey(unb64(env.salt));
     const plain = await crypto.subtle.decrypt(
       { name: "AES-GCM", iv: unb64(env.iv) as BufferSource },
       aesKey,
       unb64(env.ct) as BufferSource
     );
-    return new TextDecoder().decode(plain);
+    const value = new TextDecoder().decode(plain);
+    if (!validUsername(value)) throw new Error("invalid remembered username");
+    return value;
   } catch {
-    // Wrong key, tampered blob, or a key rotated by a change of origin: drop it
-    // rather than leaving an undecryptable record that blocks the next save.
-    try {
-      localStorage.removeItem(`${NS}:${key}`);
-    } catch {
-      /* ignore */
-    }
+    removeBrowserRecord(USERNAME_KEY);
     return null;
   }
 }
 
 // ── Public API ─────────────────────────────────────────────────────────────
 
+/** Store a username. Legacy password writes are rejected and removed locally. */
 export async function storeSecret(key: string, value: string): Promise<boolean> {
+  if (key === LEGACY_PASSWORD_KEY) {
+    removeBrowserRecord(LEGACY_PASSWORD_KEY);
+    return false;
+  }
+  if (key !== USERNAME_KEY || !validUsername(value)) return false;
   const b = bridge();
-  return b ? b.setSecret(key, value) : aesSet(key, value);
+  return b ? b.setUsername(value) : aesSetUsername(value);
 }
 
+/** Read only a username; a legacy password request always removes and returns null. */
 export async function readSecret(key: string): Promise<string | null> {
+  if (key === LEGACY_PASSWORD_KEY) {
+    removeBrowserRecord(LEGACY_PASSWORD_KEY);
+    return null;
+  }
+  if (key !== USERNAME_KEY) return null;
   const b = bridge();
-  return b ? b.getSecret(key) : aesGet(key);
+  return b ? b.getUsername() : aesGetUsername();
 }
 
-export async function clearSecret(key: string): Promise<void> {
+/** Returns false when canonical/browser deletion could not be verified. */
+export async function clearSecret(key: string): Promise<boolean> {
+  if (key !== USERNAME_KEY && key !== LEGACY_PASSWORD_KEY) return false;
+  const browserDeleted = removeBrowserRecord(key);
+  if (key === LEGACY_PASSWORD_KEY) return browserDeleted;
   const b = bridge();
-  if (b) {
-    await b.deleteSecret(key);
-    return;
-  }
-  try {
-    localStorage.removeItem(`${NS}:${key}`);
-  } catch {
-    /* ignore */
-  }
+  if (!b) return browserDeleted;
+  const desktopDeleted = await b.deleteUsername();
+  return desktopDeleted && browserDeleted;
 }
 
 export const REMEMBER_KEYS = {
-  username: "username",
-  password: "password",
+  username: USERNAME_KEY,
+  /** @deprecated Password persistence is rejected; retained only for source migration. */
+  password: LEGACY_PASSWORD_KEY,
 } as const;
 
-/** Human-readable description of where the value will actually live. */
+/** Human-readable description of the username-only storage tier. */
 export function storageTierLabel(arabic: (s: string) => string): string {
   return hasSecureStore()
-    ? arabic("مشفّر بمخزن مفاتيح النظام")
-    : arabic("مشفّر محلياً على هذا الجهاز");
+    ? arabic("حفظ اسم المستخدم فقط مشفّراً بمخزن مفاتيح النظام")
+    : arabic("حفظ اسم المستخدم فقط مشفّراً محلياً على هذا الجهاز");
 }
