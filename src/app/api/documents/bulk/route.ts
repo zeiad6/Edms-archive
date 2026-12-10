@@ -27,7 +27,7 @@ export async function POST(req: NextRequest) {
   // Re-fetch the requested documents and narrow to the ones this user may
   // actually access (same pattern as bulk-download) — the permission check
   // alone is not enough to prevent cross-department access.
-  const { accessible, skipped, found } = await loadAccessibleDocs(user, ids);
+  const { accessible, skipped, found } = await loadAccessibleDocs(user, ids, { excludeDeleted: true });
   if (accessible.length === 0) {
     if (found === 0) {
       return NextResponse.json({ error: "لا توجد مستندات متطابقة" }, { status: 404 });

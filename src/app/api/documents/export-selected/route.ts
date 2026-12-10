@@ -7,7 +7,7 @@ import { PassThrough } from "node:stream";
 // "p is not a function". Static imports become async chunk loads and work.
 import { ZipArchive } from "archiver";
 import { db } from "@/db";
-import { documents, departments } from "@/db/schema";
+import { departments } from "@/db/schema";
 import { inArray } from "drizzle-orm";
 import { getCurrentUser, loadAccessibleDocs, resolveKey, logAudit } from "@/lib/server";
 import { STATUS_META, formatDate, formatDateTime } from "@/lib/format";
@@ -154,8 +154,8 @@ export async function POST(request: NextRequest) {
   const archive = new ZipArchive({ zlib: { level: 5 } });
   const stream = new PassThrough();
 
-  archive.on("error", () => {
-    stream.destroy();
+  archive.on("error", (error) => {
+    stream.destroy(error);
   });
   archive.pipe(stream);
 
@@ -165,18 +165,18 @@ export async function POST(request: NextRequest) {
   for (const entry of entries) {
     try {
       const fileStream = createReadStream(resolveKey(entry.doc.storageKey));
-      // TOCTOU safety net: consume the error so it can't bubble into
-      // archiver's error event and kill the whole ZIP.
-      fileStream.on("error", () => {
-        /* skip locked/unreadable file */
-      });
+      // A post-preflight read failure must invalidate the response; otherwise
+      // the client receives a truncated archive whose manifest links missing bytes.
+      fileStream.on("error", (error) => stream.destroy(error));
       archive.append(fileStream, { name: `${DOCUMENTS_PREFIX}${entry.name}` });
     } catch (e) {
       console.error("[export-selected] append failed:", e);
     }
   }
 
-  await archive.finalize();
+  // Finalize after piping, without awaiting an unconsumed PassThrough. Preserve
+  // the original error so response consumers see a failed archive, not clean EOF.
+  void archive.finalize().catch((error) => stream.destroy(error));
 
   return new NextResponse(stream as unknown as BodyInit, {
     status: 200,
@@ -259,13 +259,19 @@ export function safeZipEntryName(
     .replace(/[\u0000-\u001F\u007F]/g, "_")
     .replace(/[:*?"<>|]/g, "_")
     .slice(0, 200);
-  let name = cleaned || `document-${doc.id}`;
+  const initial = cleaned || `document-${doc.id}`;
+  const dot = initial.lastIndexOf(".");
+  const ext = (dot > 0 ? initial.slice(dot) : "").slice(0, 50);
+  const stem = dot > 0 ? initial.slice(0, dot) : initial;
+  const foldedNames = new Set([...usedNames].map((name) => name.normalize("NFKC").toLowerCase()));
 
-  if (usedNames.has(name)) {
-    const dot = name.lastIndexOf(".");
-    const ext = dot > 0 ? name.slice(dot) : "";
-    const stem = dot > 0 ? name.slice(0, dot) : name;
-    name = `${stem}-${doc.id}${ext}`;
+  let name = initial;
+  let attempt = 0;
+  while (foldedNames.has(name.normalize("NFKC").toLowerCase())) {
+    attempt += 1;
+    const suffix = attempt === 1 ? String(doc.id) : `${doc.id}-${attempt}`;
+    const stemLength = Math.max(1, 200 - ext.length - suffix.length - 1);
+    name = `${stem.slice(0, stemLength)}-${suffix}${ext}`;
   }
   usedNames.add(name);
   return name;

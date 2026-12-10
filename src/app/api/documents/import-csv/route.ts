@@ -1,16 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import {
-  documentTags,
   departments,
   folders,
   tags,
   docTypes,
 } from "@/db/schema";
-import { eq, sql } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { getCurrentUser, genKey, writeKey } from "@/lib/server";
 import { can } from "@/lib/permissions";
 import { insertDocumentWithFirstVersion } from "@/lib/document-create";
+import { runUploadOcr } from "@/lib/ocr-jobs";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -48,8 +48,8 @@ interface ResolvedRow {
 
 interface LookupCache {
   deptCache: Map<string, number>;
-  /** folder name → folder id + owning department (null = legacy/global folder) */
-  folderCache: Map<string, { id: number; departmentId: number | null }>;
+  /** Lowercase folder name → all matches; names are not unique across departments. */
+  folderCache: Map<string, { id: number; departmentId: number | null }[]>;
   docTypeCache: Map<string, number>;
   tagIdCache: Map<string, number>;
   allDocTypes: { id: number; name: string }[];
@@ -72,9 +72,13 @@ async function buildLookupCache(): Promise<LookupCache> {
     if (d.nameEn) deptCache.set(d.nameEn.toLowerCase(), d.id);
   }
 
-  const folderCache = new Map<string, { id: number; departmentId: number | null }>();
-  for (const f of allFolders)
-    folderCache.set(f.name.toLowerCase(), { id: f.id, departmentId: f.departmentId });
+  const folderCache = new Map<string, { id: number; departmentId: number | null }[]>();
+  for (const f of allFolders) {
+    const key = f.name.toLowerCase();
+    const matches = folderCache.get(key) ?? [];
+    matches.push({ id: f.id, departmentId: f.departmentId });
+    folderCache.set(key, matches);
+  }
 
   const docTypeCache = new Map<string, number>();
   for (const dt of allDocTypes) docTypeCache.set(dt.name.toLowerCase(), dt.id);
@@ -86,6 +90,17 @@ async function buildLookupCache(): Promise<LookupCache> {
 }
 
 /* ─────────────── Row resolution ──────────────── */
+
+function isValidDateString(value: string): boolean {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (month < 1 || month > 12 || day < 1 || day > 31) return false;
+  const date = new Date(year, month - 1, day);
+  return date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day;
+}
 
 /** Parse a single CSV row into a typed, validated record. Returns null when the row is invalid. */
 function resolveRow(
@@ -132,13 +147,15 @@ function resolveRow(
   const folderVal = mapping.folder ? (row[mapping.folder] || "").trim() : "";
   let folderId: number | null = null;
   if (folderVal) {
-    const folder = lookups.folderCache.get(folderVal.toLowerCase()) ?? null;
-    if (folder) {
-      if (folder.departmentId !== null && folder.departmentId !== deptId) {
-        return "المجلد لا ينتمي إلى القسم المحدد";
-      }
-      folderId = folder.id;
+    const matches = lookups.folderCache.get(folderVal.toLowerCase()) ?? [];
+    const folder =
+      matches.find((candidate) => candidate.departmentId === deptId) ??
+      matches.find((candidate) => candidate.departmentId === null) ??
+      null;
+    if (!folder) {
+      return matches.length > 0 ? "المجلد لا ينتمي إلى القسم المحدد" : `المجلد "${folderVal}" غير موجود`;
     }
+    folderId = folder.id;
   }
 
   const docTypeRaw = mapping.docType ? (row[mapping.docType] || "").trim() : "";
@@ -170,16 +187,20 @@ function resolveRow(
     : "";
   const confidential =
     confidentialRaw === "yes" || confidentialRaw === "نعم" || confidentialRaw === "1" ? 1 : 0;
+  const docDate = mapping.docDate ? (row[mapping.docDate] || "").trim() : "";
+  if (docDate && !isValidDateString(docDate)) {
+    return "صيغة تاريخ المستند غير صحيحة (يُتوقع YYYY-MM-DD)";
+  }
 
   return {
     title,
     description: mapping.description ? (row[mapping.description] || "").trim() || null : null,
     docNumber: mapping.docNumber ? (row[mapping.docNumber] || "").trim() || null : null,
-docTypeVal,
+    docTypeVal,
     docTypeIdVal,
     status,
     confidential,
-    docDate: mapping.docDate ? (row[mapping.docDate] || "").trim() || today : today,
+    docDate: docDate || today,
     deptId,
     folderId,
     tagsRaw: mapping.tags ? (row[mapping.tags] || "").trim() : "",
@@ -191,17 +212,18 @@ docTypeVal,
 /** Insert a document + initial version + audit log atomically. Returns the new document ID. */
 async function insertDocumentRow(
   resolved: ResolvedRow,
+  tagIds: number[],
   userId: number,
   userName: string,
   now: string,
-): Promise<number> {
+): Promise<{ id: number; storageKey: string }> {
   const placeholderKey = genKey("txt");
   const placeholderBuf = Buffer.from(
     `مستند مستورد عبر CSV\nالعنوان: ${resolved.title}\nالتاريخ: ${resolved.docDate}\nالوصف: ${resolved.description || ""}`,
   );
   await writeKey(placeholderKey, placeholderBuf);
 
-  return insertDocumentWithFirstVersion({
+  const id = await insertDocumentWithFirstVersion({
     doc: {
       title: resolved.title,
       description: resolved.description,
@@ -229,6 +251,7 @@ async function insertDocumentRow(
     },
     versionNote: "مستند مستورد عبر CSV",
     versionCreatedAt: now,
+    tagIds,
     audit: {
       userId,
       userName,
@@ -237,54 +260,46 @@ async function insertDocumentRow(
     },
     writtenKeys: [placeholderKey],
   });
+  return { id, storageKey: placeholderKey };
 }
 
-/* ─────────────── Tag attachment ──────────────── */
+/* ─────────────── Tag resolution ──────────────── */
 
-/** Resolve tag names to IDs and attach them to a document. New tags are
- * auto-created only when the caller has tags.manage (admin/manager); staff
- * silently skip unknown names and attach only existing tags. */
-async function attachTagsToDoc(
-  docId: number,
+/** Resolve every tag before writing the placeholder. The returned IDs are
+ * passed to insertDocumentWithFirstVersion so junction rows share the document
+ * transaction; a junction failure cannot leave a committed document/file. */
+async function resolveTagIds(
   tagsRaw: string,
   tagIdCache: Map<string, number>,
   canCreateTags: boolean,
-): Promise<void> {
-  if (!tagsRaw) return;
+): Promise<number[]> {
+  if (!tagsRaw) return [];
+  const tagNames = Array.from(new Set(
+    tagsRaw.split(/[,;|]/).map((name) => name.trim()).filter(Boolean),
+  ));
+  const tagIds = new Set<number>();
 
-  const tagNames = tagsRaw
-    .split(/[,;|]/)
-    .map((t) => t.trim())
-    .filter(Boolean);
-
-  const tagIds: number[] = [];
-  for (const tn of tagNames) {
-    let tid = tagIdCache.get(tn.toLowerCase());
-    // Staff cannot create tags — unknown names are skipped and only existing
-    // tags are attached. Admin/manager (tags.manage) may auto-create.
-    if (!tid && canCreateTags) {
+  for (const name of tagNames) {
+    const cacheKey = name.toLowerCase();
+    let id = tagIdCache.get(cacheKey);
+    if (!id && canCreateTags) {
       try {
-        const [newTag] = await db
-          .insert(tags)
-          .values({ name: tn })
-          .returning({ id: tags.id });
-        if (newTag) {
-          tid = newTag.id;
-          tagIdCache.set(tn.toLowerCase(), tid);
-        }
-      } catch {
-        // tag may have been created concurrently — skip
+        const [created] = await db.insert(tags).values({ name }).returning({ id: tags.id });
+        id = created?.id;
+      } catch (error) {
+        // A concurrent importer may have created the same unique tag. Re-read
+        // that case; all other failures reject the row before any file write.
+        const [existing] = await db.select({ id: tags.id }).from(tags).where(eq(tags.name, name)).limit(1);
+        if (!existing) throw error;
+        id = existing.id;
       }
     }
-    if (tid) tagIds.push(tid);
+    if (id) {
+      tagIdCache.set(cacheKey, id);
+      tagIds.add(id);
+    }
   }
-
-  if (tagIds.length > 0) {
-    await db
-      .insert(documentTags)
-      .values(tagIds.map((tagId) => ({ documentId: docId, tagId })))
-      .onConflictDoNothing();
-  }
+  return [...tagIds];
 }
 
 /* ─────────────────── POST ────────────────────── */
@@ -345,18 +360,21 @@ export async function POST(request: NextRequest) {
         continue;
       }
 
-      const docId = await insertDocumentRow(resolved, user.id, user.name, now);
-      await attachTagsToDoc(docId, resolved.tagsRaw, lookups.tagIdCache, canCreateTags);
+      const tagIds = await resolveTagIds(resolved.tagsRaw, lookups.tagIdCache, canCreateTags);
+      const inserted = await insertDocumentRow(resolved, tagIds, user.id, user.name, now);
+      runUploadOcr(inserted.id, inserted.storageKey, { id: user.id, name: user.name }).catch((error) =>
+        console.error("[csv-import] background OCR failed", error),
+      );
 
       importedCount++;
       results.push({ row: i + 1, success: true, title: resolved.title });
     } catch (err) {
-      const msg = err instanceof Error ? err.message : "خطأ غير متوقع";
+      console.error(`[csv-import] failed row ${i + 1}`, err);
       results.push({
         row: i + 1,
         success: false,
         title: mapping.title ? (row[mapping.title] || "").trim() : "",
-        error: msg,
+        error: "تعذّر استيراد هذا السجل",
       });
     }
   }

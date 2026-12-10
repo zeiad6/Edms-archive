@@ -19,7 +19,8 @@ import {
 } from "@/components/ui/dialog";
 
 export function DocumentDeleteDialog({ id, title }: { id: number; title: string }) {
-  useLang(); // re-render on language toggle
+  const { lang } = useLang();
+  const text = (arabic: string, english: string) => lang === "en" ? english : arabic;
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -27,8 +28,9 @@ export function DocumentDeleteDialog({ id, title }: { id: number; title: string 
   async function doDelete() {
     setBusy(true);
     try {
-      await deleteDocument(id);
-      toast.success(t("تم حذف المستند بنجاح"));
+      const result = await deleteDocument(id);
+      if (result?.ok === false) throw new Error(result.error);
+      toast.success(text("تم نقل المستند إلى السلة", "Document moved to trash"));
       router.push("/documents");
       router.refresh();
     } catch (e) {
@@ -44,19 +46,22 @@ export function DocumentDeleteDialog({ id, title }: { id: number; title: string 
         className="border-rose-200 text-rose-600 hover:bg-rose-50 dark:border-rose-500/30 dark:text-rose-400 dark:hover:bg-rose-500/10"
         onClick={() => setOpen(true)}
       >
-        <Trash2 className="h-4 w-4" />{t("حذف")}</Button>
+        <Trash2 className="h-4 w-4" />{text("نقل إلى السلة", "Move to trash")}</Button>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>{t("تأكيد حذف المستند")}</DialogTitle>
+            <DialogTitle>{text("تأكيد نقل المستند إلى السلة", "Move document to trash?")}</DialogTitle>
             <DialogDescription>
-              {t("هل أنت متأكد من حذف “{name}” نهائياً؟ لا يمكن التراجع عن هذا الإجراء وسيُحذف مع إصداراته.", { name: title })}
+              {text(
+                `سيُنقل “${title}” إلى سلة المحذوفات. يمكنك استعادته لاحقاً ما لم يُحذف نهائياً من السلة.`,
+                `“${title}” will be moved to trash. You can restore it unless it is permanently purged.`,
+              )}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
             <Button variant="destructive" onClick={doDelete} disabled={busy}>
               {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
-              {t("نعم، احذف نهائياً")}
+              {text("نعم، انقل إلى السلة", "Yes, move to trash")}
             </Button>
             <DialogClose asChild>
               <Button variant="outline">{t("إلغاء")}</Button>

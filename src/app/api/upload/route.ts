@@ -4,33 +4,27 @@ import { departments, folders, docTypes, tags as tagsTable } from "@/db/schema";
 import { eq, inArray } from "drizzle-orm";
 import { getCurrentUser, writeKey, genKey } from "@/lib/server";
 import { can } from "@/lib/permissions";
-import { extFromName, mimeFromExt } from "@/lib/format";
+import { extFromName } from "@/lib/format";
 import { insertDocumentWithFirstVersion, removeStoredKeys } from "@/lib/document-create";
 import { runUploadOcr } from "@/lib/ocr-jobs";
 import { createImageThumbnail } from "@/lib/thumbnails";
-import DOMPurify from "dompurify";
+import {
+  ALLOWED_DOCUMENT_EXTENSIONS,
+  MAX_DOCUMENT_FILE_SIZE,
+  detectDocumentPageCount,
+  documentMimeFromExt,
+  sanitizeSvgBytes,
+  validateAndSanitizeDocumentBytes,
+  validateMagicBytes,
+} from "@/lib/file-validation";
+
+export { sanitizeSvgBytes, validateMagicBytes };
+
+const MAX_FILE_SIZE = MAX_DOCUMENT_FILE_SIZE;
+const ALLOWED_EXTENSIONS = ALLOWED_DOCUMENT_EXTENSIONS;
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
-
-const MAX_FILE_SIZE = 50 * 1024 * 1024; // 50 MB
-const ALLOWED_EXTENSIONS = new Set([
-  "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "csv", "rtf",
-  "jpg", "jpeg", "png", "gif", "bmp", "tiff", "tif", "svg", "webp",
-]);
-
-// Extension → MIME supplement for allowed types missing from `mimeFromExt`.
-// The stored MIME is always derived from the extension — never from the
-// client-supplied `file.type`.
-const EXTRA_MIME: Record<string, string> = {
-  ppt: "application/vnd.ms-powerpoint",
-  pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-  csv: "text/csv",
-  rtf: "application/rtf",
-  bmp: "image/bmp",
-  tiff: "image/tiff",
-  tif: "image/tiff",
-};
 
 /**
  * تحقق من أن السلسلة تاريخ حقيقي بصيغة yyyy-mm-dd —
@@ -45,117 +39,6 @@ function isValidDateString(s: string): boolean {
   if (month < 1 || month > 12 || day < 1 || day > 31) return false;
   const d = new Date(year, month - 1, day);
   return d.getFullYear() === year && d.getMonth() === month - 1 && d.getDate() === day;
-}
-
-/**
- * Verify file magic bytes (file signature) against the normalized extension
- * so an attacker cannot disguise an executable or HTML/script payload as an
- * image, PDF, or Office document.
- */
-export function validateMagicBytes(bytes: Buffer, ext: string): boolean {
-  if (bytes.length === 0) return false;
-  switch (ext) {
-    case "pdf":
-      return bytes.length >= 5 && bytes.subarray(0, 5).toString("latin1") === "%PDF-";
-    case "png":
-      return (
-        bytes.length >= 8 &&
-        bytes[0] === 0x89 &&
-        bytes[1] === 0x50 &&
-        bytes[2] === 0x4e &&
-        bytes[3] === 0x47 &&
-        bytes[4] === 0x0d &&
-        bytes[5] === 0x0a &&
-        bytes[6] === 0x1a &&
-        bytes[7] === 0x0a
-      );
-    case "jpg":
-    case "jpeg":
-      return bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
-    case "gif": {
-      if (bytes.length < 6) return false;
-      const sig = bytes.subarray(0, 6).toString("latin1");
-      return sig === "GIF87a" || sig === "GIF89a";
-    }
-    case "webp":
-      return (
-        bytes.length >= 12 &&
-        bytes.subarray(0, 4).toString("latin1") === "RIFF" &&
-        bytes.subarray(8, 12).toString("latin1") === "WEBP"
-      );
-    case "bmp":
-      return bytes.length >= 2 && bytes[0] === 0x42 && bytes[1] === 0x4d;
-    case "tiff":
-    case "tif":
-      return (
-        bytes.length >= 4 &&
-        ((bytes[0] === 0x49 && bytes[1] === 0x49 && bytes[2] === 0x2a && bytes[3] === 0x00) ||
-          (bytes[0] === 0x4d && bytes[1] === 0x4d && bytes[2] === 0x00 && bytes[3] === 0x2a))
-      );
-    case "docx":
-    case "xlsx":
-    case "pptx":
-      return (
-        bytes.length >= 4 &&
-        bytes[0] === 0x50 &&
-        bytes[1] === 0x4b &&
-        (bytes[2] === 0x03 || bytes[2] === 0x05 || bytes[2] === 0x07)
-      );
-    case "doc":
-    case "xls":
-    case "ppt":
-      return (
-        bytes.length >= 4 &&
-        ((bytes[0] === 0xd0 && bytes[1] === 0xcf && bytes[2] === 0x11 && bytes[3] === 0xe0) ||
-          (bytes[0] === 0x50 && bytes[1] === 0x4b))
-      );
-    case "rtf":
-      return bytes.length >= 5 && bytes.subarray(0, 5).toString("latin1") === "{\\rtf";
-    case "svg": {
-      const head = bytes.subarray(0, 4096).toString("utf8").trimStart();
-      return (
-        (head.startsWith("<svg") || head.startsWith("<?xml") || head.startsWith("<!DOCTYPE svg")) &&
-        /<svg[\s>]/i.test(head)
-      );
-    }
-    case "txt":
-    case "csv": {
-      // Reject PE/ELF/Mach-O executables or binary blobs with null bytes
-      const sample = bytes.subarray(0, Math.min(bytes.length, 512));
-      for (let i = 0; i < sample.length; i++) {
-        if (sample[i] === 0x00) return false;
-      }
-      return true;
-    }
-    default:
-      return false;
-  }
-}
-
-/**
- * Sanitize an uploaded SVG buffer via DOMPurify + defense-in-depth stripping
- * of scripts, event handlers, foreignObject, and dangerous URIs.
- */
-export async function sanitizeSvgBytes(bytes: Buffer): Promise<Buffer> {
-  let raw = bytes.toString("utf8");
-  try {
-    if (typeof DOMPurify.sanitize === "function") {
-      raw = DOMPurify.sanitize(raw, {
-        USE_PROFILES: { svg: true, svgFilters: true },
-        FORBID_TAGS: ["script", "foreignObject", "iframe", "object", "embed"],
-      });
-    }
-  } catch {
-    /* fallback to regex sanitization below */
-  }
-  // Defense-in-depth regex sanitization
-  raw = raw
-    .replace(/<script[\s\S]*?<\/script>/gi, "")
-    .replace(/<script[^>]*\/?>/gi, "")
-    .replace(/<foreignObject[\s\S]*?<\/foreignObject>/gi, "")
-    .replace(/\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
-    .replace(/(?:href|xlink:href)\s*=\s*(?:"\s*javascript:[^"]*"|'\s*javascript:[^']*')/gi, "");
-  return Buffer.from(raw, "utf8");
 }
 
 export async function POST(request: NextRequest) {
@@ -195,7 +78,7 @@ export async function POST(request: NextRequest) {
 
   // Never trust the client-supplied MIME type — derive it from the normalized
   // lowercase extension so an SVG/HTML payload cannot be stored as a safe image type.
-  const mime = EXTRA_MIME[ext] || mimeFromExt(ext) || "application/octet-stream";
+  const mime = documentMimeFromExt(ext);
   let bytes: Buffer = Buffer.from(await file.arrayBuffer());
   if (bytes.length > MAX_FILE_SIZE) {
     return NextResponse.json({ error: `حجم الملف يتجاوز الحد الأقصى ${MAX_FILE_SIZE / 1024 / 1024} ميجابايت` }, { status: 413 });
@@ -286,17 +169,14 @@ export async function POST(request: NextRequest) {
     docDate = new Date().toISOString().slice(0, 10);
   }
 
-  // Validate magic bytes (file signature) before touching disk
-  if (!validateMagicBytes(bytes, ext)) {
-    return NextResponse.json({ error: "محتوى الملف لا يتطابق مع امتداده أو الملف تالف" }, { status: 400 });
-  }
-
-  // Sanitize SVG payloads via DOMPurify before persisting to disk
-  if (ext === "svg") {
-    bytes = await sanitizeSvgBytes(bytes);
-    if (!validateMagicBytes(bytes, "svg")) {
-      return NextResponse.json({ error: "ملف SVG غير صالح بعد التعقيم" }, { status: 400 });
-    }
+  // Apply the shared signature and SVG policy before touching disk.
+  try {
+    bytes = await validateAndSanitizeDocumentBytes(bytes, ext);
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "ملف غير صالح" },
+      { status: 400 },
+    );
   }
 
   // Deduplicate and verify tag IDs before writing files or DB rows
@@ -340,6 +220,7 @@ export async function POST(request: NextRequest) {
         mimeType: mime,
         fileExt: ext || null,
         fileSize: bytes.length,
+        pageCount: detectDocumentPageCount(bytes, ext),
         contentText: (form.get("description") as string) || null,
         ocrProcessed: 0,
         departmentId: deptId,

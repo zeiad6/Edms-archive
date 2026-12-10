@@ -23,7 +23,7 @@ export default async function ReportsPage() {
     );
   }
 
-  const data = await getReportsData();
+  const data = await getReportsData(user);
 
   return (
     <div className="animate-fadein page-stack">

@@ -15,6 +15,7 @@ import { Card } from "@/components/ui";
 import { formatBytes, formatDate, cn } from "@/lib/format";
 import { t } from "@/lib/i18n";
 import { useLang } from "@/components/lang-provider";
+import { APP_VERSION } from "@/lib/version";
 
 interface SnapshotEntry {
   name: string;
@@ -148,16 +149,33 @@ export function SystemUpgradeCard({ initialData }: { initialData?: SystemUpgrade
         <div className="rounded-xl border border-border bg-muted/40 px-3.5 py-2.5">
           <div className="text-[11px] text-muted-foreground">{t("إصدار التطبيق والمخطط")}</div>
           <div className="mt-1 font-mono text-sm font-bold text-foreground" dir="ltr">
-            v{data?.appVersion ?? "1.1.0"} · Schema v{data?.schemaVersion ?? 3}/{data?.targetSchemaVersion ?? 3}
+            v{data?.appVersion ?? APP_VERSION} · Schema v{data?.schemaVersion ?? 4}/{data?.targetSchemaVersion ?? 4}
           </div>
         </div>
 
         <div className="rounded-xl border border-border bg-muted/40 px-3.5 py-2.5">
           <div className="text-[11px] text-muted-foreground">{t("سلامة قاعدة البيانات (Integrity)")}</div>
-          <div className="mt-1 flex items-center gap-1.5 text-xs font-bold text-emerald-600 dark:text-emerald-400">
-            <CheckCircle2 className="h-4 w-4 shrink-0" />
-            {data?.integrityOk !== false ? t("سليمة 100% (OK)") : t("بحاجة لفحص")}
-          </div>
+          {!data ? (
+            <div className="mt-1 text-xs font-bold text-muted-foreground">{t("جاري فحص سلامة قاعدة البيانات…")}</div>
+          ) : (
+            <div
+              className={cn(
+                "mt-1 flex items-center gap-1.5 text-xs font-bold",
+                data.integrityOk && data.foreignKeyViolations === 0
+                  ? "text-emerald-600 dark:text-emerald-400"
+                  : "text-danger",
+              )}
+            >
+              {data.integrityOk && data.foreignKeyViolations === 0 ? (
+                <CheckCircle2 className="h-4 w-4 shrink-0" />
+              ) : (
+                <AlertCircle className="h-4 w-4 shrink-0" />
+              )}
+              {data.integrityOk && data.foreignKeyViolations === 0
+                ? t("سليمة 100% (OK)")
+                : t("بحاجة لفحص")}
+            </div>
+          )}
         </div>
 
         <div className="rounded-xl border border-border bg-muted/40 px-3.5 py-2.5">

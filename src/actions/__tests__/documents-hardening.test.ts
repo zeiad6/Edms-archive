@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, it, expect, vi, beforeAll, afterAll } from "vitest";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -135,6 +135,55 @@ describe("Phase 1 & Phase 2 document actions hardening", () => {
     expect(remaining).toHaveLength(0);
   });
 
+  it("retains failed unlink keys in a durable manifest and retries them on a later purge", async () => {
+    const { db } = await import("@/db");
+    const { documents, users } = await import("@/db/schema");
+    const { genKey, resolveKey, writeKey } = await import("@/lib/server");
+    const { emptyTrash, forceDeleteDocument } = await import("@/actions/documents");
+    const { eq } = await import("drizzle-orm");
+    const [admin] = await db.select().from(users).where(eq(users.role, "admin")).limit(1);
+    currentUserState.user = admin;
+
+    const key = genKey("txt");
+    const absolute = resolveKey(key);
+    // unlink() cannot remove this payload-shaped directory, giving a
+    // deterministic EISDIR/EPERM failure without mocking the action internals.
+    mkdirSync(absolute, { recursive: true });
+    const [doc] = await db.insert(documents).values({
+      title: "locked payload",
+      storageKey: key,
+      originalName: "locked.txt",
+      fileName: "locked.txt",
+      mimeType: "text/plain",
+      fileSize: 6,
+      uploadedById: admin.id,
+      deletedAt: new Date().toISOString(),
+    }).returning();
+
+    const partial = await forceDeleteDocument(doc.id);
+    expect(partial).toMatchObject({ ok: false, purged: 1 });
+    expect(partial.pendingFiles).toBeGreaterThan(0);
+    expect(await db.select().from(documents).where(eq(documents.id, doc.id))).toHaveLength(0);
+
+    rmSync(absolute, { recursive: true, force: true });
+    await writeKey(key, Buffer.from("retry me"));
+    const [nextDoc] = await db.insert(documents).values({
+      title: "next purge",
+      storageKey: "documents/2026/01/already-missing.txt",
+      originalName: "missing.txt",
+      fileName: "missing.txt",
+      mimeType: "text/plain",
+      fileSize: 0,
+      uploadedById: admin.id,
+      deletedAt: new Date().toISOString(),
+    }).returning();
+    const completed = await emptyTrash();
+    expect(completed).toMatchObject({ ok: true, pendingFiles: 0 });
+    expect(completed.purged).toBeGreaterThanOrEqual(1);
+    expect(existsSync(absolute)).toBe(false);
+    expect(await db.select().from(documents).where(eq(documents.id, nextDoc.id))).toHaveLength(0);
+  });
+
   it("updateDocument validates department/folder ownership and returns structured errors on RBAC denial", async () => {
     const { db } = await import("@/db");
     const { documents, departments, folders } = await import("@/db/schema");
@@ -176,6 +225,45 @@ describe("Phase 1 & Phase 2 document actions hardening", () => {
         code: 400,
       });
     }
+  });
+
+  it("rejects normal edit and OCR actions for soft-deleted documents without audit side effects", async () => {
+    const { db } = await import("@/db");
+    const { auditLogs, documents, users } = await import("@/db/schema");
+    const { and, eq } = await import("drizzle-orm");
+    const { runDocumentOcr, updateDocument } = await import("@/actions/documents");
+    const [admin] = await db.select().from(users).where(eq(users.role, "admin")).limit(1);
+    currentUserState.user = admin;
+    const [doc] = await db.insert(documents).values({
+      title: "already trashed",
+      storageKey: "documents/2026/01/trashed-actions.txt",
+      originalName: "trashed-actions.txt",
+      fileName: "trashed-actions.txt",
+      mimeType: "text/plain",
+      fileSize: 4,
+      uploadedById: admin.id,
+      deletedAt: new Date().toISOString(),
+    }).returning();
+
+    const form = new FormData();
+    form.set("id", String(doc.id));
+    form.set("title", "must not change");
+    expect(await updateDocument(form)).toMatchObject({ ok: false, code: 404 });
+    const ocrForm = new FormData();
+    ocrForm.set("id", String(doc.id));
+    await runDocumentOcr(ocrForm);
+
+    const [unchanged] = await db.select().from(documents).where(eq(documents.id, doc.id));
+    expect(unchanged.title).toBe("already trashed");
+    expect(unchanged.ocrProcessed).toBe(0);
+    expect(await db.select().from(auditLogs).where(and(
+      eq(auditLogs.entityId, doc.id),
+      eq(auditLogs.action, "document.update"),
+    ))).toHaveLength(0);
+    expect(await db.select().from(auditLogs).where(and(
+      eq(auditLogs.entityId, doc.id),
+      eq(auditLogs.action, "document.ocr"),
+    ))).toHaveLength(0);
   });
 
   it("saveScannedDocument enforces documents.create and pre-validates Base64 size before Buffer allocation", async () => {

@@ -72,10 +72,8 @@ export function ReportsClient({ data }: { data: ReportsData }) {
         onSearch={setDeptQ}
       />
 
-      {/* ── Type breakdown ── */}
-      {filteredTypes.length > 0 && (
-        <TypeSection types={filteredTypes} search={typeQ} onSearch={setTypeQ} />
-      )}
+      {/* Keep the search mounted when a filter has no matches so it can be cleared. */}
+      <TypeSection types={filteredTypes} search={typeQ} onSearch={setTypeQ} />
 
       {/* ── Status distribution ── */}
       {byStatus.length > 0 && (

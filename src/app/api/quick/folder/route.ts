@@ -29,10 +29,22 @@ export async function POST(request: NextRequest) {
   const name = String(form.get("name") || "").trim();
   if (!name) return NextResponse.json({ error: "الاسم مطلوب" }, { status: 400 });
 
-  // Department is required so folders are never orphaned: prefer the explicit
-  // form field, fall back to the creating user's department, then verify it exists.
-  const rawDept = form.get("departmentId");
-  const deptId = rawDept ? Number(rawDept) : user.departmentId;
+  // Only global administrators may choose another department. Managers are
+  // pinned to their own department rather than trusting the posted field.
+  const rawDept = String(form.get("departmentId") || "").trim();
+  const requestedDept = rawDept ? Number(rawDept) : null;
+  if (requestedDept !== null && (!Number.isInteger(requestedDept) || requestedDept <= 0)) {
+    return NextResponse.json({ error: "قسم غير صالح" }, { status: 400 });
+  }
+  const canManageAllDepartments = can(user, "documents.update_all");
+  if (
+    !canManageAllDepartments &&
+    requestedDept !== null &&
+    requestedDept !== user.departmentId
+  ) {
+    return NextResponse.json({ error: "لا يمكنك إنشاء مجلد في قسم آخر" }, { status: 403 });
+  }
+  const deptId = canManageAllDepartments ? requestedDept ?? user.departmentId : user.departmentId;
   if (!deptId || !Number.isInteger(deptId) || deptId <= 0) {
     return NextResponse.json({ error: "القسم مطلوب" }, { status: 400 });
   }

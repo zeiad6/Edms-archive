@@ -5,9 +5,6 @@ import { createReadStream, openSync, closeSync } from "node:fs";
 // that only resolves modules in the same chunk — in packaged builds it throws
 // "p is not a function". Static imports become async chunk loads and work.
 import { ZipArchive } from "archiver";
-import { db } from "@/db";
-import { documents } from "@/db/schema";
-import { inArray } from "drizzle-orm";
 import { getCurrentUser, loadAccessibleDocs, resolveKey, logAudit } from "@/lib/server";
 
 export const dynamic = "force-dynamic";
@@ -69,8 +66,8 @@ export async function POST(request: NextRequest) {
   const archive = new ZipArchive({ zlib: { level: 5 } });
   const stream = new (await import("node:stream")).PassThrough();
 
-  archive.on("error", () => {
-    stream.destroy();
+  archive.on("error", (error) => {
+    stream.destroy(error);
   });
   archive.pipe(stream);
 
@@ -83,11 +80,9 @@ export async function POST(request: NextRequest) {
       const fd = openSync(absPath, "r");
       closeSync(fd);
       const fileStream = createReadStream(absPath);
-      // TOCTOU safety net: consume the error so it can't bubble into
-      // archiver's error event and kill the whole ZIP.
-      fileStream.on("error", () => {
-        /* skip locked/unreadable file */
-      });
+      // A file can disappear or become unreadable after the pre-flight open.
+      // Fail the response explicitly rather than emitting a truncated valid-EOF ZIP.
+      fileStream.on("error", (error) => stream.destroy(error));
       archive.append(fileStream, { name: uniqueZipName(doc, usedNames) });
     } catch (e) {
       // skip missing/locked files silently
@@ -95,7 +90,9 @@ export async function POST(request: NextRequest) {
     }
   }
 
-  await archive.finalize();
+  // Return the consumed response stream immediately. Awaiting finalization here
+  // leaves an unconsumed PassThrough paused once its high-water mark is filled.
+  void archive.finalize().catch((error) => stream.destroy(error));
 
   return new NextResponse(stream as unknown as BodyInit, {
     status: 200,
@@ -116,7 +113,7 @@ export async function POST(request: NextRequest) {
  * - Drops control chars and Windows-invalid chars, caps length.
  * - Disambiguates duplicate names with the document id.
  */
-function uniqueZipName(
+export function uniqueZipName(
   doc: { id: number; originalName: string; fileName: string },
   usedNames: Set<string>,
 ): string {
@@ -127,13 +124,19 @@ function uniqueZipName(
     .replace(/[\u0000-\u001F\u007F]/g, "_")
     .replace(/[:*?"<>|]/g, "_")
     .slice(0, 200);
-  let name = cleaned || `document-${doc.id}`;
+  const initial = cleaned || `document-${doc.id}`;
+  const dot = initial.lastIndexOf(".");
+  const ext = (dot > 0 ? initial.slice(dot) : "").slice(0, 50);
+  const stem = dot > 0 ? initial.slice(0, dot) : initial;
+  const foldedNames = new Set([...usedNames].map((name) => name.normalize("NFKC").toLowerCase()));
 
-  if (usedNames.has(name)) {
-    const dot = name.lastIndexOf(".");
-    const ext = dot > 0 ? name.slice(dot) : "";
-    const stem = dot > 0 ? name.slice(0, dot) : name;
-    name = `${stem}-${doc.id}${ext}`;
+  let name = initial;
+  let attempt = 0;
+  while (foldedNames.has(name.normalize("NFKC").toLowerCase())) {
+    attempt += 1;
+    const suffix = attempt === 1 ? String(doc.id) : `${doc.id}-${attempt}`;
+    const stemLength = Math.max(1, 200 - ext.length - suffix.length - 1);
+    name = `${stem.slice(0, stemLength)}-${suffix}${ext}`;
   }
   usedNames.add(name);
   return name;

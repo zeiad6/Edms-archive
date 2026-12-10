@@ -1,10 +1,12 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { access, unlink } from "node:fs/promises";
+import { access, mkdir, readFile, readdir, rename, unlink, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { createHash } from "node:crypto";
 import { db } from "@/db";
 import { documents, documentVersions, docTypes, departments, folders } from "@/db/schema";
-import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, or } from "drizzle-orm";
 import { getCurrentUser, logAudit, genKey, writeKey, resolveKey, canAccessDocument } from "@/lib/server";
 import { can, checkPermission, requirePermission } from "@/lib/permissions";
 import { extractDocumentText } from "@/lib/document-text";
@@ -32,7 +34,9 @@ export async function updateDocument(formData: FormData): Promise<any> {
 
   // Verify the user has access to the document before updating
   const [doc] = await db.select().from(documents).where(eq(documents.id, id)).limit(1);
-  if (!doc) return;
+  if (!doc || doc.deletedAt) {
+    return { ok: false as const, error: "المستند غير موجود", code: 404 as const };
+  }
   if (!canAccessDocument(user, doc)) {
     return { ok: false as const, error: "ليس لديك صلاحية لتعديل هذا المستند", code: 403 as const };
   }
@@ -100,7 +104,7 @@ export async function updateDocument(formData: FormData): Promise<any> {
     docTypeId = typeRow?.id ?? null;
   }
 
-  await db
+  const updated = await db
     .update(documents)
     .set({
       title: String(formData.get("title") || "").trim(),
@@ -120,7 +124,11 @@ export async function updateDocument(formData: FormData): Promise<any> {
       folderId: targetFolderId,
       updatedAt: new Date().toISOString(),
     })
-    .where(eq(documents.id, id));
+    .where(and(eq(documents.id, id), isNull(documents.deletedAt)))
+    .returning({ id: documents.id });
+  if (updated.length === 0) {
+    return { ok: false as const, error: "المستند غير موجود", code: 404 as const };
+  }
   await logAudit({
     userId: user?.id,
     userName: user?.name,
@@ -144,7 +152,7 @@ export async function runDocumentOcr(formData: FormData): Promise<any> {
 
   try {
     const [doc] = await db.select().from(documents).where(eq(documents.id, docId)).limit(1);
-    if (!doc) return;
+    if (!doc || doc.deletedAt) return;
     if (!canAccessDocument(user, doc)) return;
     if (!doc.storageKey) return;
 
@@ -157,14 +165,16 @@ export async function runDocumentOcr(formData: FormData): Promise<any> {
     const mergedContent = mergeContentAndOcrText(doc.description, doc.contentText, cleanText);
     const ocrStatus = cleanText.length > 0 ? 1 : 2;
 
-    await db
+    const updated = await db
       .update(documents)
       .set({
         ocrText: cleanText || null,
         contentText: mergedContent,
         ocrProcessed: ocrStatus,
       })
-      .where(eq(documents.id, docId));
+      .where(and(eq(documents.id, docId), isNull(documents.deletedAt)))
+      .returning({ id: documents.id });
+    if (updated.length === 0) return;
 
     await logAudit({
       userId: user.id,
@@ -179,7 +189,7 @@ export async function runDocumentOcr(formData: FormData): Promise<any> {
     await db
       .update(documents)
       .set({ ocrProcessed: -1 })
-      .where(eq(documents.id, docId))
+      .where(and(eq(documents.id, docId), isNull(documents.deletedAt)))
       .catch(() => {});
   }
 
@@ -192,9 +202,14 @@ export async function deleteDocument(id: number): Promise<any> {
   if (!perm.ok) return perm;
   const user = perm.user;
   const [doc] = await db.select().from(documents).where(eq(documents.id, id)).limit(1);
-  if (!doc) return;
-  if (!canAccessDocument(user, doc)) return;
-  await db.update(documents).set({ deletedAt: new Date().toISOString(), deletedById: user.id }).where(eq(documents.id, id));
+  if (!doc || doc.deletedAt) return { ok: false as const, error: "المستند غير موجود", code: 404 as const };
+  if (!canAccessDocument(user, doc)) return { ok: false as const, error: "ليس لديك صلاحية لحذف هذا المستند", code: 403 as const };
+  const updated = await db
+    .update(documents)
+    .set({ deletedAt: new Date().toISOString(), deletedById: user.id })
+    .where(and(eq(documents.id, id), isNull(documents.deletedAt)))
+    .returning({ id: documents.id });
+  if (updated.length === 0) return { ok: false as const, error: "المستند غير موجود", code: 404 as const };
   await logAudit({
     userId: user.id,
     userName: user.name,
@@ -213,9 +228,14 @@ export async function restoreDocument(id: number): Promise<any> {
   if (!perm.ok) return perm;
   const user = perm.user;
   const [doc] = await db.select().from(documents).where(eq(documents.id, id)).limit(1);
-  if (!doc) return;
+  if (!doc || !doc.deletedAt) return;
   if (!canAccessDocument(user, doc)) return;
-  await db.update(documents).set({ deletedAt: null, deletedById: null }).where(eq(documents.id, id));
+  const restored = await db
+    .update(documents)
+    .set({ deletedAt: null, deletedById: null })
+    .where(and(eq(documents.id, id), isNotNull(documents.deletedAt)))
+    .returning({ id: documents.id });
+  if (restored.length === 0) return;
   await logAudit({
     userId: user.id,
     userName: user.name,
@@ -238,7 +258,8 @@ export async function restoreDocument(id: number): Promise<any> {
  *
  * MUST be called BEFORE the row delete, because the version rows cascade away
  * with the document and their storage keys would be unrecoverable after it.
- * Pass the returned set to {@link unlinkPayloadKeys} once the delete commits.
+ * Stage the returned set with {@link stagePayloadKeysForDeletion} before the
+ * row delete, then pass it to {@link unlinkPayloadKeys} after the delete commits.
  */
 async function collectDocumentPayloadKeys(
   docs: { id: number; storageKey: string | null; thumbKey: string | null }[]
@@ -260,24 +281,143 @@ async function collectDocumentPayloadKeys(
   return keys;
 }
 
+interface StorageDeletionRecord {
+  key: string;
+  stagedAt: string;
+}
+
 /**
- * Unlink collected payload keys after the owning rows are gone, so only
- * unreferenced files are touched. A missing file is not an error
- * (`force: true`); a failure is logged rather than thrown so the purge itself
- * is never blocked by a locked file.
+ * One JSON record per payload key avoids a lost-update race on a shared JSON
+ * array. Records live beside the database and survive process restarts.
  */
-async function unlinkPayloadKeys(keys: Set<string>): Promise<void> {
-  await Promise.all(
-    [...keys].map(async (key) => {
-      try {
-        await unlink(resolveKey(key));
-      } catch (e) {
-        if ((e as NodeJS.ErrnoException)?.code !== "ENOENT") {
-          console.error(`[documents] could not unlink ${key}:`, e);
-        }
+function deletionRetryDirectory(): string {
+  let dataDir = process.env.EDMS_DATA_DIR
+    ? path.resolve(process.env.EDMS_DATA_DIR)
+    : path.join(process.cwd(), "data");
+  const databaseUrl = process.env.DATABASE_URL;
+  if (databaseUrl?.startsWith("file:") && !databaseUrl.startsWith("file::memory:")) {
+    dataDir = path.dirname(path.resolve(databaseUrl.slice("file:".length)));
+  }
+  return path.join(dataDir, "storage-deletion-retries");
+}
+
+function deletionRecordPath(key: string): string {
+  const digest = createHash("sha256").update(key).digest("hex");
+  return path.join(deletionRetryDirectory(), `${digest}.json`);
+}
+
+/** Persist retry keys BEFORE their owning rows are purged. */
+async function stagePayloadKeysForDeletion(keys: Set<string>): Promise<void> {
+  if (keys.size === 0) return;
+  const directory = deletionRetryDirectory();
+  await mkdir(directory, { recursive: true });
+  const stagedAt = new Date().toISOString();
+  for (const key of keys) {
+    const target = deletionRecordPath(key);
+    const temporary = `${target}.${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2)}.tmp`;
+    const record: StorageDeletionRecord = { key, stagedAt };
+    await writeFile(temporary, JSON.stringify(record), "utf8");
+    await rename(temporary, target);
+  }
+}
+
+async function readPendingPayloadKeys(): Promise<Set<string>> {
+  const keys = new Set<string>();
+  let names: string[];
+  try {
+    names = await readdir(deletionRetryDirectory());
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return keys;
+    throw error;
+  }
+  for (const name of names) {
+    if (!name.endsWith(".json")) continue;
+    try {
+      const record = JSON.parse(
+        await readFile(path.join(deletionRetryDirectory(), name), "utf8"),
+      ) as StorageDeletionRecord;
+      if (typeof record.key === "string" && record.key) keys.add(record.key);
+    } catch (error) {
+      // Keep an unreadable record for operator inspection; never treat it as
+      // proof that the corresponding bytes were removed.
+      console.error(`[documents] unreadable storage deletion retry record ${name}:`, error);
+    }
+  }
+  return keys;
+}
+
+async function clearPayloadDeletionRecord(key: string): Promise<void> {
+  try {
+    await unlink(deletionRecordPath(key));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+      // A stale record is safe: a later attempt sees ENOENT for the payload and
+      // retries this cleanup. It is never interpreted as a pending data blob.
+      console.error(`[documents] could not clear deletion retry record for ${key}:`, error);
+    }
+  }
+}
+
+async function payloadKeyIsReferenced(key: string): Promise<boolean> {
+  const [documentRef] = await db
+    .select({ id: documents.id })
+    .from(documents)
+    .where(or(eq(documents.storageKey, key), eq(documents.thumbKey, key)))
+    .limit(1);
+  if (documentRef) return true;
+  const [versionRef] = await db
+    .select({ id: documentVersions.id })
+    .from(documentVersions)
+    .where(eq(documentVersions.storageKey, key))
+    .limit(1);
+  return Boolean(versionRef);
+}
+
+/**
+ * Retry only unreferenced keys. Failed unlinks retain their durable records;
+ * referenced records can be left by a crash before the DB purge and must not
+ * cause live/trashed payload bytes to be removed.
+ */
+async function unlinkPayloadKeys(keys: Set<string>): Promise<Set<string>> {
+  const failed = new Set<string>();
+  for (const key of keys) {
+    let referenced: boolean;
+    try {
+      referenced = await payloadKeyIsReferenced(key);
+    } catch (error) {
+      // A database/visibility failure is not proof that the payload is absent.
+      failed.add(key);
+      console.error(`[documents] could not verify references for ${key}; retry record retained:`, error);
+      continue;
+    }
+    if (referenced) continue;
+
+    try {
+      await unlink(resolveKey(key));
+      await clearPayloadDeletionRecord(key);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code === "ENOENT") {
+        await clearPayloadDeletionRecord(key);
+        continue;
       }
-    })
-  );
+      failed.add(key);
+      console.error(`[documents] could not unlink ${key}; retry record retained:`, error);
+    }
+  }
+  return failed;
+}
+
+async function retryPendingPayloadKeys(): Promise<Set<string>> {
+  return unlinkPayloadKeys(await readPendingPayloadKeys());
+}
+
+async function pendingPayloadFileCount(): Promise<number> {
+  try {
+    return (await readdir(deletionRetryDirectory())).filter((name) => name.endsWith(".json")).length;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return 0;
+    throw error;
+  }
 }
 
 const DELETE_CHUNK_SIZE = 200;
@@ -288,9 +428,18 @@ export async function emptyTrash(): Promise<any> {
   if (!perm.ok) return perm;
   const user = perm.user;
 
+  let cleanupFailed = (await retryPendingPayloadKeys()).size > 0;
   const deletedDocs = await db.select().from(documents).where(isNotNull(documents.deletedAt));
   const accessible = deletedDocs.filter((doc) => canAccessDocument(user, doc) && doc.deletedAt !== null);
-  if (accessible.length === 0) return;
+  if (accessible.length === 0) {
+    const pendingFiles = await pendingPayloadFileCount();
+    return {
+      ok: pendingFiles === 0 && !cleanupFailed,
+      purged: 0,
+      pendingFiles,
+      ...(pendingFiles > 0 || cleanupFailed ? { error: "تبقى ملفات بانتظار إعادة محاولة حذفها" } : {}),
+    };
+  }
 
   let totalPurged = 0;
   for (let i = 0; i < accessible.length; i += DELETE_CHUNK_SIZE) {
@@ -315,6 +464,12 @@ export async function emptyTrash(): Promise<any> {
       }
     }
 
+    const chunkKeys = new Set<string>();
+    for (const keys of keysByDocId.values()) {
+      for (const key of keys) chunkKeys.add(key);
+    }
+    await stagePayloadKeysForDeletion(chunkKeys);
+
     // TOCTOU-safe delete: only delete rows that are STILL in the trash (deleted_at IS NOT NULL)
     const deletedRows = await db
       .delete(documents)
@@ -330,10 +485,12 @@ export async function emptyTrash(): Promise<any> {
           for (const k of docKeys) keysToUnlink.add(k);
         }
       }
-      await unlinkPayloadKeys(keysToUnlink);
+      const failed = await unlinkPayloadKeys(keysToUnlink);
+      if (failed.size > 0) cleanupFailed = true;
     }
   }
 
+  const pendingFiles = await pendingPayloadFileCount();
   if (totalPurged > 0) {
     await logAudit({
       userId: user.id,
@@ -341,10 +498,20 @@ export async function emptyTrash(): Promise<any> {
       action: "trash.empty",
       entityType: "document",
       entityId: 0,
-      details: `تفريغ سلة المحذوفات (${totalPurged} مستند)`,
+      details: pendingFiles > 0 || cleanupFailed
+        ? `حذف سجلات ${totalPurged} مستند من السلة، مع بقاء ملفات لإعادة محاولة الحذف (${pendingFiles} مسجل)`
+        : `تفريغ سلة المحذوفات (${totalPurged} مستند) وإزالة ملفاتها`,
     });
   }
   revalidatePath("/trash");
+  return {
+    ok: pendingFiles === 0 && !cleanupFailed,
+    purged: totalPurged,
+    pendingFiles,
+    ...(pendingFiles > 0 || cleanupFailed
+      ? { error: "حُذفت السجلات، وتبقى بعض الملفات بانتظار إعادة محاولة حذفها" }
+      : {}),
+  };
 }
 
 export async function forceDeleteDocument(id: number): Promise<any> {
@@ -353,6 +520,7 @@ export async function forceDeleteDocument(id: number): Promise<any> {
   if (!perm.ok) return perm;
   const user = perm.user;
 
+  let cleanupFailed = (await retryPendingPayloadKeys()).size > 0;
   const [doc] = await db.select().from(documents).where(eq(documents.id, id)).limit(1);
   if (!doc) return;
   if (!canAccessDocument(user, doc)) return;
@@ -360,6 +528,7 @@ export async function forceDeleteDocument(id: number): Promise<any> {
   if (doc.deletedAt === null) return;
 
   const payloadKeys = await collectDocumentPayloadKeys([doc]);
+  await stagePayloadKeysForDeletion(payloadKeys);
   const deletedRows = await db
     .delete(documents)
     .where(and(eq(documents.id, id), isNotNull(documents.deletedAt)))
@@ -367,16 +536,28 @@ export async function forceDeleteDocument(id: number): Promise<any> {
 
   if (deletedRows.length === 0) return;
 
-  await unlinkPayloadKeys(payloadKeys);
+  const failed = await unlinkPayloadKeys(payloadKeys);
+  if (failed.size > 0) cleanupFailed = true;
+  const pendingFiles = await pendingPayloadFileCount();
   await logAudit({
     userId: user.id,
     userName: user.name,
     action: "document.force_delete",
     entityType: "document",
     entityId: id,
-    details: "حذف مستند نهائياً من السلة",
+    details: pendingFiles > 0 || cleanupFailed
+      ? `حذف سجل المستند من السلة، مع بقاء ملفات لإعادة محاولة الحذف (${pendingFiles} مسجل)`
+      : "حذف مستند نهائياً من السلة وإزالة ملفاته",
   });
   revalidatePath("/trash");
+  return {
+    ok: pendingFiles === 0 && !cleanupFailed,
+    purged: 1,
+    pendingFiles,
+    ...(pendingFiles > 0 || cleanupFailed
+      ? { error: "حُذف سجل المستند، لكن بعض الملفات بانتظار إعادة محاولة الحذف" }
+      : {}),
+  };
 }
 
 /**

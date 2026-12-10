@@ -1,6 +1,6 @@
 import { db } from "@/db";
-import { documents, departments, users } from "@/db/schema";
-import { eq, desc, sql } from "drizzle-orm";
+import { documents, departments, users, type User } from "@/db/schema";
+import { and, desc, eq, isNull, or, sql } from "drizzle-orm";
 
 /* ── Types (shared with src/app/reports/reports-client.tsx) ── */
 
@@ -48,13 +48,32 @@ export interface ReportsData {
 
 /* ── Data layer ────────────────────────────────────────────── */
 
-export async function getReportsData(): Promise<ReportsData> {
-  const [totalDocs, totalSize, docsByDept, docsByUser, byType, byStatus, monthly] = await Promise.all([
-    db.select({ count: sql<number>`count(*)` }).from(documents).then((r) => Number(r[0]?.count ?? 0)),
+/**
+ * Build live-document aggregates. Passing the current user applies the same
+ * department/uploader/confidentiality scope as document access checks.
+ *
+ * The no-arg form remains for backwards-compatible administrative callers and
+ * is live-only. The reports page must pass its current user once that page is
+ * in the owned change set; until then manager-facing page integration is a
+ * documented follow-up rather than an implicit claim of RBAC filtering.
+ */
+export async function getReportsData(user?: User | null): Promise<ReportsData> {
+  const conditions = [isNull(documents.deletedAt)];
+  if (user && user.role !== "admin") {
+    const ownDepartment = user.departmentId === null
+      ? isNull(documents.departmentId)
+      : eq(documents.departmentId, user.departmentId);
+    conditions.push(or(ownDepartment, eq(documents.uploadedById, user.id))!);
+    if (user.role === "staff") conditions.push(eq(documents.confidential, 0));
+  }
+  const visibility = and(...conditions);
+
+  const [totalRows, totalSizeRows, docsByDept, docsByUser, byType, byStatus, monthly] = await Promise.all([
+    db.select({ count: sql<number>`count(*)` }).from(documents).where(visibility),
     db
       .select({ total: sql<number>`coalesce(sum(file_size),0)` })
       .from(documents)
-      .then((r) => Number(r[0]?.total ?? 0)),
+      .where(visibility),
     db
       .select({
         deptId: departments.id,
@@ -65,6 +84,7 @@ export async function getReportsData(): Promise<ReportsData> {
       })
       .from(documents)
       .leftJoin(departments, eq(documents.departmentId, departments.id))
+      .where(visibility)
       .groupBy(documents.departmentId)
       .orderBy(desc(sql`count(*)`)),
     db
@@ -77,6 +97,7 @@ export async function getReportsData(): Promise<ReportsData> {
       })
       .from(documents)
       .leftJoin(users, eq(documents.uploadedById, users.id))
+      .where(visibility)
       .groupBy(documents.uploadedById)
       .orderBy(desc(sql`count(*)`))
       .limit(20),
@@ -87,30 +108,33 @@ export async function getReportsData(): Promise<ReportsData> {
         size: sql<number>`coalesce(sum(${documents.fileSize}),0)`,
       })
       .from(documents)
-      .where(sql`${documents.docType} IS NOT NULL`)
+      .where(and(visibility, sql`${documents.docType} IS NOT NULL`))
       .groupBy(documents.docType)
       .orderBy(desc(sql`count(*)`)),
-    /* ── status distribution ──────────────────────────── */
     db
       .select({ status: documents.status, count: sql<number>`count(*)` })
       .from(documents)
-      .where(sql`${documents.status} IS NOT NULL`)
+      .where(and(visibility, sql`${documents.status} IS NOT NULL`))
       .groupBy(documents.status)
       .orderBy(desc(sql`count(*)`)),
-    /* ── monthly upload trend ─────────────────────────── */
     db
       .select({
         month: sql<string>`strftime('%Y-%m', ${documents.createdAt})`,
         count: sql<number>`count(*)`,
       })
       .from(documents)
+      .where(visibility)
       .groupBy(sql`strftime('%Y-%m', ${documents.createdAt})`)
       .orderBy(sql`strftime('%Y-%m', ${documents.createdAt})`),
   ]);
 
+  // Convert each aggregate row exactly once. Number(totalRows) would convert
+  // the row array itself and produce NaN for every percentage downstream.
+  const totalDocs = Number(totalRows[0]?.count ?? 0);
+  const totalSize = Number(totalSizeRows[0]?.total ?? 0);
   return {
-    totalDocs: Number(totalDocs),
-    totalSize: Number(totalSize),
+    totalDocs,
+    totalSize,
     docsByDept: docsByDept.map((d) => ({
       deptId: d.deptId,
       deptName: d.deptName,

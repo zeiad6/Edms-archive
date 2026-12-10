@@ -1,21 +1,38 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { auditLogs, documents, documentVersions } from "@/db/schema";
-import { eq, sql } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import { getCurrentUser, canAccessDocument, writeKey, genKey } from "@/lib/server";
 import { can } from "@/lib/permissions";
-import { extFromName, mimeFromExt } from "@/lib/format";
+import { extFromName } from "@/lib/format";
 import { createImageThumbnail } from "@/lib/thumbnails";
 import { removeStoredKeys } from "@/lib/document-create";
+import { runUploadOcr } from "@/lib/ocr-jobs";
+import {
+  ALLOWED_DOCUMENT_EXTENSIONS,
+  MAX_DOCUMENT_FILE_SIZE,
+  detectDocumentPageCount,
+  documentMimeFromExt,
+  validateAndSanitizeDocumentBytes,
+} from "@/lib/file-validation";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
-const MAX_FILE_SIZE = 50 * 1024 * 1024; // 50 MB
-const ALLOWED_EXTENSIONS = new Set([
-  "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "csv", "rtf",
-  "jpg", "jpeg", "png", "gif", "bmp", "tiff", "tif", "svg", "webp",
-]);
+function contentTextAfterReplacement(doc: {
+  description: string | null;
+  contentText: string | null;
+  ocrText: string | null;
+}): string | null {
+  if (doc.description) return doc.description;
+  let base = (doc.contentText || "").trim();
+  const previousOcr = (doc.ocrText || "").trim();
+  if (previousOcr && base === previousOcr) base = "";
+  else if (previousOcr && base.endsWith(`\n\n${previousOcr}`)) {
+    base = base.slice(0, -(`\n\n${previousOcr}`).length).trim();
+  }
+  return base || null;
+}
 
 export async function POST(
   request: NextRequest,
@@ -28,8 +45,7 @@ export async function POST(
 
   const rows = await db.select().from(documents).where(eq(documents.id, docId)).limit(1);
   const doc = rows[0];
-  if (!doc) return NextResponse.json({ error: "غير موجود" }, { status: 404 });
-  if (doc.deletedAt) return NextResponse.json({ error: "غير موجود" }, { status: 404 });
+  if (!doc || doc.deletedAt) return NextResponse.json({ error: "غير موجود" }, { status: 404 });
   if (!canAccessDocument(user, doc)) {
     return NextResponse.json({ error: "ممنوع" }, { status: 403 });
   }
@@ -41,80 +57,102 @@ export async function POST(
   const file = form.get("file") as File | null;
   const note = (form.get("note") as string) || null;
   if (!file) return NextResponse.json({ error: "لا يوجد ملف" }, { status: 400 });
-
-  // File size validation
-  if (file.size > MAX_FILE_SIZE) {
-    return NextResponse.json({ error: `حجم الملف يتجاوز الحد الأقصى ${MAX_FILE_SIZE / 1024 / 1024} ميجابايت` }, { status: 413 });
+  if (file.size > MAX_DOCUMENT_FILE_SIZE) {
+    return NextResponse.json(
+      { error: `حجم الملف يتجاوز الحد الأقصى ${MAX_DOCUMENT_FILE_SIZE / 1024 / 1024} ميجابايت` },
+      { status: 413 },
+    );
   }
 
-  // File extension validation — extension is required (no extensionless files)
-  const ext = extFromName(file.name);
-  if (!ext || !ALLOWED_EXTENSIONS.has(ext.toLowerCase())) {
+  const ext = extFromName(file.name).toLowerCase();
+  if (!ext || !ALLOWED_DOCUMENT_EXTENSIONS.has(ext)) {
     return NextResponse.json({ error: "نوع الملف غير مدعوم أو الامتداد مفقود" }, { status: 400 });
   }
 
-  // Derive MIME securely from extension, never trusting client-supplied file.type alone
-  const mime = mimeFromExt(ext) || "application/octet-stream";
-  const bytes = Buffer.from(await file.arrayBuffer());
-  const key = genKey(ext || "bin");
-  await writeKey(key, bytes);
-
-  const isImage = mime.startsWith("image/");
-  const newThumbKey = isImage ? await createImageThumbnail(key) : null;
-
-  // Version row, audit entry and document pointer commit together, so a failed
-  // write can no longer leave a version row whose file was just unlinked.
-  // The number comes from the row as it is INSIDE the batch, not from `doc`:
-  // that read happened several awaits ago, and concurrent uploads to one
-  // document all got the same number from it. The batch runs synchronously on
-  // the shared connection, so nothing interleaves. The audit row precedes the
-  // update so both reads still see the old `documents.version`.
-  const nextVersion = sql<number>`(SELECT version + 1 FROM documents WHERE id = ${docId})`;
-  let next: number;
+  let bytes = Buffer.from(await file.arrayBuffer());
+  if (bytes.length > MAX_DOCUMENT_FILE_SIZE) {
+    return NextResponse.json(
+      { error: `حجم الملف يتجاوز الحد الأقصى ${MAX_DOCUMENT_FILE_SIZE / 1024 / 1024} ميجابايت` },
+      { status: 413 },
+    );
+  }
   try {
-    const [[inserted]] = await db.batch([
-      db
-        .insert(documentVersions)
-        .values({
-          documentId: docId,
-          version: nextVersion,
-          storageKey: key,
-          originalName: file.name,
-          fileSize: bytes.length,
-          note: note ?? sql`${"الإصدار "} || ${nextVersion}`,
-          uploadedById: user.id,
-        })
-        .returning({ version: documentVersions.version }),
-      db.insert(auditLogs).values({
-        userId: user.id,
-        userName: user.name,
-        action: "document.version",
-        entityType: "document",
-        entityId: docId,
-        details: sql`${"إضافة الإصدار "} || ${nextVersion} || ${`: ${file.name}`}`,
-      }),
-      db
+    bytes = await validateAndSanitizeDocumentBytes(bytes, ext);
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "ملف غير صالح" },
+      { status: 400 },
+    );
+  }
+
+  const mime = documentMimeFromExt(ext);
+  const isImage = mime.startsWith("image/");
+  const key = genKey(ext);
+  let newThumbKey: string | null = null;
+  try {
+    await writeKey(key, bytes);
+    if (isImage) newThumbKey = await createImageThumbnail(key);
+
+    const now = new Date().toISOString();
+    const next = await db.transaction(async (tx) => {
+      // The live-document update is the first write and therefore serializes
+      // concurrent replacements. Its returned number is the one inserted into
+      // document_versions, without relying on a schema uniqueness constraint.
+      const [current] = await tx
         .update(documents)
         .set({
           storageKey: key,
           originalName: file.name,
           fileName: key.split("/").pop()!,
           mimeType: mime,
-          fileExt: ext || null,
+          fileExt: ext,
           fileSize: bytes.length,
+          pageCount: detectDocumentPageCount(bytes, ext),
+          contentText: contentTextAfterReplacement(doc),
+          ocrText: null,
+          ocrProcessed: 0,
           version: sql`${documents.version} + 1`,
-          thumbKey: isImage ? newThumbKey ?? key : doc.thumbKey,
-          updatedAt: new Date().toISOString(),
+          thumbKey: isImage ? newThumbKey : null,
+          updatedAt: now,
         })
-        .where(eq(documents.id, docId)),
-    ]);
-    next = inserted.version;
+        .where(and(eq(documents.id, docId), isNull(documents.deletedAt)))
+        .returning({ version: documents.version });
+      if (!current) throw new Error("المستند غير موجود");
+
+      await tx.insert(documentVersions).values({
+        documentId: docId,
+        version: current.version,
+        storageKey: key,
+        originalName: file.name,
+        fileSize: bytes.length,
+        note: note ?? `الإصدار ${current.version}`,
+        uploadedById: user.id,
+        createdAt: now,
+      });
+      await tx.insert(auditLogs).values({
+        userId: user.id,
+        userName: user.name,
+        action: "document.version",
+        entityType: "document",
+        entityId: docId,
+        details: `إضافة الإصدار ${current.version}: ${file.name}`,
+      });
+      return current.version;
+    });
+
+    if (doc.thumbKey?.startsWith("thumbnails/") && doc.thumbKey !== newThumbKey) {
+      await removeStoredKeys([doc.thumbKey]);
+    }
+    runUploadOcr(docId, key, { id: user.id, name: user.name }).catch((error) =>
+      console.error("[version] background OCR failed", error),
+    );
+    return NextResponse.json({ ok: true, version: next });
   } catch (err) {
-    // Remove the orphaned files so a failed DB write doesn't leak storage.
     await removeStoredKeys([key, newThumbKey]);
     console.error("Failed to create document version", err);
+    if (err instanceof Error && err.message === "المستند غير موجود") {
+      return NextResponse.json({ error: "غير موجود" }, { status: 404 });
+    }
     return NextResponse.json({ error: "فشل حفظ الإصدار" }, { status: 500 });
   }
-
-  return NextResponse.json({ ok: true, version: next });
 }
