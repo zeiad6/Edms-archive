@@ -42,10 +42,10 @@ export interface DataGridProps {
 
 function GridLoading() {
   return (
-    <div role="status" className="absolute inset-0 z-10 flex items-center justify-center bg-card/85 text-sm text-muted-foreground">
+    <output className="absolute inset-0 z-10 flex items-center justify-center bg-card/85 text-sm text-muted-foreground">
       <Loader2 className="me-2 h-5 w-5 animate-spin" aria-hidden />
       {t("جارٍ تحميل الجدول...")}
-    </div>
+    </output>
   );
 }
 

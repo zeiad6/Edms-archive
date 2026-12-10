@@ -70,10 +70,10 @@ function QrVector({ text }: { text: string }) {
   const label = lang === "en" ? "QR code containing the document URL" : "رمز QR يحتوي على رابط المستند";
   if (loading) {
     return (
-      <div role="status" className="flex h-44 w-44 items-center justify-center rounded-xl bg-muted text-xs text-muted-foreground">
+      <output className="flex h-44 w-44 items-center justify-center rounded-xl bg-muted text-xs text-muted-foreground">
         <Loader2 className="h-5 w-5 animate-spin" aria-hidden />
         <span className="sr-only">{t("جارٍ التحميل...")}</span>
-      </div>
+      </output>
     );
   }
   if (failed || !path?.d) {

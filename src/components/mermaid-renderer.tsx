@@ -88,9 +88,9 @@ export function MermaidRenderer({ definition, type, className, id }: MermaidRend
   return (
     <div className={cn("w-full overflow-x-auto", className)}>
       {loading && (
-        <div role="status" className="p-2 text-center text-xs text-muted-foreground">
+        <output className="p-2 text-center text-xs text-muted-foreground">
           {t("جارٍ عرض المخطط...")}
-        </div>
+        </output>
       )}
       {error && (
         <div role="alert" className="p-2 text-center text-xs text-danger">

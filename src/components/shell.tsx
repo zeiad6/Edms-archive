@@ -302,13 +302,14 @@ export function Shell({
         )}
 
         {/* Sidebar */}
-        <aside
+        <dialog
           ref={sidebarRef}
           id="primary-sidebar"
+          open={!isMobile || open}
+          onCancel={(event) => { event.preventDefault(); setOpen(false); }}
           aria-label={lang === "en" ? "Primary navigation" : "التنقل الرئيسي"}
           aria-hidden={isMobile && !open ? true : undefined}
           aria-modal={isMobile && open ? true : undefined}
-          role={isMobile && open ? "dialog" : undefined}
           inert={isMobile && !open ? true : undefined}
           className={cn(
             "fixed inset-y-0 start-0 z-50 flex w-[17.5rem] transform flex-col border-e border-border bg-sidebar shadow-card transition-[transform,width,box-shadow] duration-300 ease-in-out lg:static lg:z-40 lg:h-full lg:shrink-0 lg:translate-x-0 lg:shadow-none",
@@ -484,7 +485,7 @@ export function Shell({
               {t("تبرّع لدعم المشروع")}
             </a>
           </div>
-        </aside>
+        </dialog>
 
         {/* Main */}
         <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
@@ -582,12 +583,13 @@ export function Shell({
                 {menuOpen && (
                   <>
                     <div aria-hidden className="fixed inset-0 z-40" onClick={() => setMenuOpen(false)} />
-                    <div
+                    <dialog
                       ref={accountPanelRef}
                       id="account-menu"
-                      role="dialog"
+                      open
+                      onCancel={(event) => { event.preventDefault(); setMenuOpen(false); }}
                       aria-label={lang === "en" ? "Account actions" : "إجراءات الحساب"}
-                      className="surface-pop absolute end-0 z-50 mt-2 w-64 animate-pop overflow-hidden rounded-2xl bg-card"
+                      className="surface-pop absolute end-0 z-50 m-0 mt-2 w-64 animate-pop overflow-hidden rounded-2xl bg-card p-0"
                     >
                       {currentUser.role === "admin" && (
                         <>
@@ -627,7 +629,7 @@ export function Shell({
                           <LogoutButton />
                         </form>
                       </div>
-                    </div>
+                    </dialog>
                   </>
                 )}
               </div>

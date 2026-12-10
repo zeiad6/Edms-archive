@@ -66,7 +66,7 @@ export function SearchFilters({
           </button>
         </div>
       )}
-      {optionsLoading && <p role="status" className="sr-only">{tr("جارٍ التحميل...")}</p>}
+      {optionsLoading && <output className="sr-only">{tr("جارٍ التحميل...")}</output>}
 
       <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-4">
         {/* Doc types */}
@@ -218,7 +218,7 @@ export function SearchFilters({
           </div>
           <div>
             <div id="advanced-search-date-label" className="mb-1.5 text-[11px] font-semibold text-muted-foreground">{tr("نطاق التاريخ")}</div>
-            <div className="flex gap-2" role="group" aria-labelledby="advanced-search-date-label">
+            <fieldset className="flex gap-2" aria-labelledby="advanced-search-date-label">
               <label htmlFor="advanced-search-date-from" className="sr-only">{tr("من")}</label>
               <input
                 id="advanced-search-date-from"
@@ -236,7 +236,7 @@ export function SearchFilters({
                 onChange={(e) => onDateToChange(e.target.value)}
                 className="w-full rounded-xl border border-border bg-card px-2.5 py-2 text-xs text-foreground shadow-sm outline-none transition-all duration-150 hover:border-primary/25 focus:border-primary/40 focus:ring-2 focus:ring-primary/20"
               />
-            </div>
+            </fieldset>
           </div>
         </div>
       </div>

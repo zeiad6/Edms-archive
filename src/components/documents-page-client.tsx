@@ -452,7 +452,7 @@ export function DocumentsPageClient({
                   </button>
                 ))}
                 {tagsLoading ? (
-                  <p role="status" className="px-2.5 py-3 text-xs text-muted-foreground">{t("جارٍ التحميل...")}</p>
+                  <output className="px-2.5 py-3 text-xs text-muted-foreground">{t("جارٍ التحميل...")}</output>
                 ) : tagsError ? (
                   <div role="alert" className="px-2.5 py-3 text-xs text-danger">
                     <p>{t("تعذّر تحميل الوسوم")}</p>
@@ -568,7 +568,7 @@ export function DocumentsPageClient({
 
       {/* Quick interactive filter chips, live search, and Table/Cards view toggle */}
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label={lang === "en" ? "Quick filters" : "تصفية سريعة"}>
+        <fieldset className="flex flex-wrap items-center gap-1.5" aria-label={lang === "en" ? "Quick filters" : "تصفية سريعة"}>
           <button
             type="button"
             onClick={() => selectQuickFilter("all")}
@@ -669,7 +669,7 @@ export function DocumentsPageClient({
               {filterCounts.confidential}
             </span>
           </button>
-        </div>
+        </fieldset>
 
         {/* Live instant search box + View Toggle (Table vs Grid Cards) */}
         <div className="flex flex-wrap items-center gap-2">
@@ -695,9 +695,8 @@ export function DocumentsPageClient({
             )}
           </div>
 
-          <div
+          <fieldset
             className="inline-flex items-center rounded-xl border border-border bg-card p-0.5 shadow-sm"
-            role="group"
             aria-label={t("طريقة العرض")}
           >
             <button
@@ -732,7 +731,7 @@ export function DocumentsPageClient({
               <LayoutGrid className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">{t("بطاقات")}</span>
             </button>
-          </div>
+          </fieldset>
 
           <div className="tnum text-[11px] font-medium text-muted-foreground whitespace-nowrap">
             {lang === "en"
