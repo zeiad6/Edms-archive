@@ -1,0 +1,63 @@
+name: Performance
+
+on:
+  workflow_dispatch:
+  workflow_call:
+  schedule:
+    - cron: '41 5 * * 1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: performance-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  search-benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci --include=optional
+      - name: Benchmark temporary rebuild versus persistent FTS with correctness checks
+        run: node scripts/benchmark-search.mjs --documents=10000 --iterations=7 --output=search-benchmark.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: search-performance-evidence
+          path: search-benchmark.json
+          retention-days: 30
+
+  bundle-analysis:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci --include=optional
+      - name: Analyze production build
+        env:
+          AUTH_SECRET: build-only-placeholder-not-a-real-secret-0123456789abcdef
+          ANALYZE: 'true'
+        run: |
+          set -o pipefail
+          mkdir -p data
+          npm run build 2>&1 | tee performance-build.log
+      - run: node scripts/measure-build.mjs .next/static bundle-sizes.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: bundle-performance-evidence
+          path: |
+            bundle-sizes.json
+            performance-build.log
+            .next/analyze/
+          if-no-files-found: ignore
+          retention-days: 30
