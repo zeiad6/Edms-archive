@@ -1,31 +1,46 @@
 "use client";
 
+import { useMemo } from "react";
 import { AgGridReact } from "ag-grid-react";
 import type { AgGridReactProps } from "ag-grid-react";
 import {
-  AllCommunityModule,
+  CellStyleModule,
+  ClientSideRowModelModule,
+  CsvExportModule,
+  DateFilterModule,
   ModuleRegistry,
+  NumberFilterModule,
+  PaginationModule,
+  QuickFilterModule,
+  RowAutoHeightModule,
+  RowSelectionModule,
+  TextFilterModule,
   colorSchemeDark,
   themeQuartz,
 } from "ag-grid-community";
 
-// AG Grid v36 requires explicit module registration before the grid mounts.
-// AllCommunityModule pulls in every free community feature (sorting, filters,
-// pagination, CSV export, row model...) — this module is lazy-loaded together
-// with the grid itself so it never bloats the main bundle.
-ModuleRegistry.registerModules([AllCommunityModule]);
+// Register only the community features used by DataGrid and its column types.
+ModuleRegistry.registerModules([
+  CellStyleModule,
+  ClientSideRowModelModule,
+  CsvExportModule,
+  DateFilterModule,
+  NumberFilterModule,
+  PaginationModule,
+  QuickFilterModule,
+  RowAutoHeightModule,
+  RowSelectionModule,
+  TextFilterModule,
+]);
 
 interface AgGridClientProps extends AgGridReactProps {
-  /** When true, applies the dark color scheme part to the Quartz theme. */
   dark?: boolean;
 }
 
-/**
- * AG Grid v36 wrapper: JS theme API (themeQuartz) with automatic light/dark
- * switching via the `dark` class on <html>. Passed the `theme` prop instead of
- * the legacy `ag-theme-quartz` CSS classes (which trigger errors #106/#239).
- */
 export default function AgGridClient({ dark, ...props }: AgGridClientProps) {
-  const theme = dark ? themeQuartz.withPart(colorSchemeDark) : themeQuartz;
+  const theme = useMemo(
+    () => (dark ? themeQuartz.withPart(colorSchemeDark) : themeQuartz),
+    [dark],
+  );
   return <AgGridReact theme={theme} {...props} />;
 }

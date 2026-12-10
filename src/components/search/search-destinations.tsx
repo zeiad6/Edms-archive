@@ -2,14 +2,13 @@
 import { t } from "@/lib/i18n";
 import { useLang } from "@/components/lang-provider";
 
-import { useMemo, useState, useEffect, useRef, useCallback } from "react";
-import { useRouter } from "next/navigation";
+import { useMemo, useState, useEffect } from "react";
 import {
   FileText, Upload, ScanLine, CheckCircle2, BarChart3, PieChart,
   Users, Building2, FolderOpen, Tag, FileType2, LayoutTemplate,
   Trash2, History, Bell, ShieldCheck, Settings, CornerDownLeft, X, Flame,
 } from "lucide-react";
-import { cn } from "@/lib/format";
+import { cn, formatNumber } from "@/lib/format";
 
 /**
  * Search-as-navigation: system pages surfaced as destinations.
@@ -161,105 +160,68 @@ export function highlightMatch(text: string, query: string): React.ReactNode {
 }
 
 export interface SearchDestinationsProps {
+  id: string;
   query: string;
+  matches: SearchDestination[];
+  activeIndex: number;
+  onActiveIndexChange: (index: number) => void;
   onNavigate: (path: string) => void;
-  searchRef?: React.RefObject<HTMLInputElement | null>;
   className?: string;
 }
 
-/** Dropdown listing destinations matching the current query. */
-export function SearchDestinations({ query, onNavigate, searchRef, className }: SearchDestinationsProps) {
-  useLang(); // re-render on language toggle
-  const router = useRouter();
-  const listRef = useRef<HTMLDivElement>(null);
-  const [open, setOpen] = useState(false);
-  const [activeIdx, setActiveIdx] = useState(0);
+export function destinationOptionId(path: string): string {
+  return `search-destination-${path.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "")}`;
+}
 
-  const matches = useMemo(() => matchDestinations(query, 6), [query]);
-
-  // Show after 2 chars; close when query empties
-  useEffect(() => {
-    setOpen(query.trim().length >= 2);
-    setActiveIdx(0);
-  }, [query]);
-
-  const navigate = useCallback(
-    (path: string) => {
-      setOpen(false);
-      onNavigate(path);
-      router.push(path);
-    },
-    [onNavigate, router]
-  );
-
-  /** Keyboard navigation: ArrowDown/ArrowUp move between items, Escape returns to input. */
-  const handleItemKeyDown = (e: React.KeyboardEvent, idx: number) => {
-    const buttons = listRef.current?.querySelectorAll<HTMLButtonElement>("button[role=option]");
-    if (!buttons) return;
-    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-      e.preventDefault();
-      const next = e.key === "ArrowDown" ? Math.min(idx + 1, buttons.length - 1) : Math.max(idx - 1, 0);
-      buttons[next]?.focus();
-      setActiveIdx(next);
-    } else if (e.key === "Escape") {
-      e.preventDefault();
-      searchRef?.current?.focus();
-    } else if (e.key === "Enter") {
-      navigate(matches[idx]?.path ?? "");
-    }
-  };
-
-  const handleInputKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === "ArrowDown" && open && matches.length > 0) {
-      e.preventDefault();
-      const first = listRef.current?.querySelector<HTMLButtonElement>("button[role=option]");
-      first?.focus();
-      setActiveIdx(0);
-    }
-  };
-
-  if (!open || matches.length === 0) return null;
+/** Presentational listbox; keyboard focus stays on the owning input combobox. */
+export function SearchDestinations({
+  id,
+  query,
+  matches,
+  activeIndex,
+  onActiveIndexChange,
+  onNavigate,
+  className,
+}: SearchDestinationsProps) {
+  const { lang } = useLang();
+  if (matches.length === 0) return null;
 
   return (
-    <div
-      ref={listRef}
-      onKeyDown={handleInputKeyDown}
-      className={cn("animate-fadein absolute z-50 mt-2 w-full overflow-hidden rounded-2xl border border-border bg-popover shadow-pop surface-pop", className)}
-    >
+    <div className={cn("animate-fadein absolute z-50 mt-2 w-full overflow-hidden rounded-2xl border border-border bg-popover shadow-pop surface-pop", className)}>
       <div className="flex items-center gap-2 border-b border-border/60 px-4 py-2">
         <span className="text-[11px] font-medium text-muted-foreground">{t("الوجهات")}</span>
-        <span className="rounded-full bg-primary/10 px-1.5 py-0.5 text-[10px] font-bold text-primary ring-1 ring-inset ring-primary/15">{matches.length}</span>
+        <span className="rounded-full bg-primary/10 px-1.5 py-0.5 text-[10px] font-bold text-primary ring-1 ring-inset ring-primary/15">{formatNumber(matches.length, lang)}</span>
       </div>
-      <ul role="listbox" aria-label={t("الوجهات المقترحة")}>
-        {matches.map((d, i) => {
-          const Icon = d.icon;
+      <ul id={id} role="listbox" aria-label={t("الوجهات المقترحة")}>
+        {matches.map((destination, index) => {
+          const Icon = destination.icon;
+          const active = index === activeIndex;
           return (
-            <li key={d.path}>
-              <button
-                type="button"
-                role="option"
-                aria-selected={i === activeIdx}
-                onMouseEnter={() => setActiveIdx(i)}
-                onClick={() => navigate(d.path)}
-                onKeyDown={(e) => handleItemKeyDown(e, i)}
-                className={cn(
-                  "flex w-full items-center gap-3 px-4 py-2.5 text-start transition-colors duration-150 active:bg-primary/10",
-                  i === activeIdx ? "bg-primary/15 text-foreground" : "text-foreground hover:bg-muted/70"
-                )}
-              >
-                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
-                  <Icon className="h-4 w-4" />
+            <li
+              id={destinationOptionId(destination.path)}
+              key={destination.path}
+              role="option"
+              aria-selected={active}
+              onMouseEnter={() => onActiveIndexChange(index)}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => onNavigate(destination.path)}
+              className={cn(
+                "flex w-full cursor-pointer items-center gap-3 px-4 py-2.5 text-start transition-colors duration-150",
+                active ? "bg-primary/15 text-foreground" : "text-foreground hover:bg-muted/70",
+              )}
+            >
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                <Icon className="h-4 w-4" />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-sm font-medium">{highlightMatch(t(destination.title), query)}</span>
+                <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                  {destination.popular && <Flame className="h-3 w-3 shrink-0 text-amber-600 dark:text-amber-400" aria-label={t("شائعة")} />}
+                  <span className="min-w-0 flex-1 truncate">{t(destination.description)}</span>
+                  <span dir="ltr" className="shrink-0 font-medium text-muted-foreground/60">{destination.path}</span>
                 </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm font-medium">{highlightMatch(t(d.title), query)}</span>
-                  <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                    {d.popular && <Flame className="h-3 w-3 shrink-0 text-amber-500" aria-label={t("شائعة")} />}
-                    <span className="min-w-0 flex-1 truncate">{t(d.description)}</span>
-                    <span dir="ltr" className="shrink-0 font-medium text-muted-foreground/60">{d.path}</span>
-                  </span>
-                </span>
-                <CornerDownLeft className="h-3.5 w-3.5 text-muted-foreground/50" />
-              </button>
+              </span>
+              <CornerDownLeft className="h-3.5 w-3.5 text-muted-foreground/50" aria-hidden />
             </li>
           );
         })}
@@ -270,7 +232,6 @@ export function SearchDestinations({ query, onNavigate, searchRef, className }: 
 
 /** Small pill showing that the current query resolves to a page. */
 export function DestinationMatchBanner({ query, onNavigate }: { query: string; onNavigate: (p: string) => void }) {
-  const router = useRouter();
   const [dismissed, setDismissed] = useState(false);
   // Re-show the banner whenever the query changes (after a manual dismiss).
   useEffect(() => {
@@ -290,10 +251,7 @@ export function DestinationMatchBanner({ query, onNavigate }: { query: string; o
     <div className="animate-fadein relative inline-flex w-full items-center gap-2.5 rounded-2xl border border-primary/30 bg-primary/[0.06] px-4 py-3.5 text-start shadow-card">
       <button
         type="button"
-        onClick={() => {
-          onNavigate(dest.path);
-          router.push(dest.path);
-        }}
+        onClick={() => onNavigate(dest.path)}
         className="flex min-w-0 flex-1 items-center gap-3 text-start transition hover:opacity-90"
       >
         <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-md shadow-primary/25">

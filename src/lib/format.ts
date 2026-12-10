@@ -1,63 +1,77 @@
 // Pure, client-safe formatting & UI helpers.
 
+import { getLang, type Lang } from "@/lib/i18n";
+
 export function cn(...parts: Array<string | false | null | undefined>): string {
   return parts.filter(Boolean).join(" ");
 }
 
-export function formatBytes(bytes: number): string {
-  if (!bytes || bytes < 0) return "0 ب";
-  const units = ["ب", "ك.ب", "م.ب", "غ.ب"];
-  const i = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
-  const value = bytes / Math.pow(1024, i);
-  return `${value.toFixed(value >= 10 || i === 0 ? 0 : 1)} ${units[i]}`;
+const intlLocale = (lang: Lang) => (lang === "en" ? "en-GB" : "ar-EG");
+
+export function formatNumber(value: number, lang: Lang = getLang()): string {
+  return new Intl.NumberFormat(intlLocale(lang)).format(value);
 }
 
-const arDate = new Intl.DateTimeFormat("ar-EG", {
-  year: "numeric",
-  month: "long",
-  day: "numeric",
-});
-const arDateTime = new Intl.DateTimeFormat("ar-EG", {
-  year: "numeric",
-  month: "short",
-  day: "numeric",
-  hour: "2-digit",
-  minute: "2-digit",
-});
+export function formatBytes(bytes: number, lang: Lang = getLang()): string {
+  const units = lang === "en" ? ["B", "KB", "MB", "GB", "TB"] : ["ب", "ك.ب", "م.ب", "غ.ب", "ت.ب"];
+  if (!bytes || bytes < 0) return `${formatNumber(0, lang)} ${units[0]}`;
+  const index = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
+  const value = bytes / Math.pow(1024, index);
+  const fractionDigits = value >= 10 || index === 0 ? 0 : 1;
+  const formatted = new Intl.NumberFormat(intlLocale(lang), {
+    minimumFractionDigits: fractionDigits,
+    maximumFractionDigits: fractionDigits,
+  }).format(value);
+  return `${formatted} ${units[index]}`;
+}
 
-export function formatDate(value: string | Date | null | undefined): string {
+const dateFormatters: Record<Lang, Intl.DateTimeFormat> = {
+  ar: new Intl.DateTimeFormat("ar-EG", { year: "numeric", month: "long", day: "numeric" }),
+  en: new Intl.DateTimeFormat("en-GB", { year: "numeric", month: "long", day: "numeric" }),
+};
+const dateTimeFormatters: Record<Lang, Intl.DateTimeFormat> = {
+  ar: new Intl.DateTimeFormat("ar-EG", { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }),
+  en: new Intl.DateTimeFormat("en-GB", { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }),
+};
+const relativeFormatters: Record<Lang, Intl.RelativeTimeFormat> = {
+  ar: new Intl.RelativeTimeFormat("ar-EG", { numeric: "auto" }),
+  en: new Intl.RelativeTimeFormat("en-GB", { numeric: "auto" }),
+};
+
+export function formatDate(value: string | Date | null | undefined, lang: Lang = getLang()): string {
   if (!value) return "—";
   try {
-    return arDate.format(new Date(value));
+    const date = value instanceof Date ? value : new Date(value);
+    if (Number.isNaN(date.getTime())) return "—";
+    return dateFormatters[lang].format(date);
   } catch {
-    // invalid date string — safe fallback
     return "—";
   }
 }
 
-export function formatDateTime(value: string | Date | null | undefined): string {
+export function formatDateTime(value: string | Date | null | undefined, lang: Lang = getLang()): string {
   if (!value) return "—";
   try {
-    const d = value instanceof Date ? value : new Date(value);
-    if (Number.isNaN(d.getTime())) return "—";
-    return arDateTime.format(d);
+    const date = value instanceof Date ? value : new Date(value);
+    if (Number.isNaN(date.getTime())) return "—";
+    return dateTimeFormatters[lang].format(date);
   } catch {
-    // invalid date string — safe fallback
     return "—";
   }
 }
 
-export function timeAgo(value: string | Date): string {
-  const diff = Date.now() - new Date(value).getTime();
-  const sec = Math.floor(diff / 1000);
-  if (sec < 60) return "الآن";
-  const min = Math.floor(sec / 60);
-  if (min < 60) return `قبل ${min} دقيقة`;
-  const hr = Math.floor(min / 60);
-  if (hr < 24) return `قبل ${hr} ساعة`;
-  const day = Math.floor(hr / 24);
-  if (day < 30) return `قبل ${day} يوم`;
-  return formatDate(value);
+export function timeAgo(value: string | Date, lang: Lang = getLang()): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "—";
+  const seconds = Math.floor((Date.now() - date.getTime()) / 1000);
+  if (seconds < 60) return relativeFormatters[lang].format(0, "second");
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return relativeFormatters[lang].format(-minutes, "minute");
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return relativeFormatters[lang].format(-hours, "hour");
+  const days = Math.floor(hours / 24);
+  if (days < 30) return relativeFormatters[lang].format(-days, "day");
+  return formatDate(date, lang);
 }
 
 // ---- Domain metadata (dark-aware) -----------------------------------------

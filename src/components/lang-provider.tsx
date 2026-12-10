@@ -1,82 +1,80 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import type { ReactNode } from "react";
+import { useRouter } from "next/navigation";
 import { setLang as setModuleLang, type Lang } from "@/lib/i18n";
 
 interface LangContextValue {
   lang: Lang;
-  setLang: (l: Lang) => void;
+  setLang: (language: Lang) => void;
+  isPending: boolean;
 }
 
 const LangContext = createContext<LangContextValue>({
   lang: "ar",
   setLang: () => {},
+  isPending: false,
 });
 
-/**
- * Applies a language to the document root (html lang/dir) AND the i18n module
- * variable. `dir` flips the whole layout (rtl ↔ ltr).
- */
-function applyLang(l: Lang) {
-  setModuleLang(l);
-  document.documentElement.lang = l;
-  document.documentElement.dir = l === "ar" ? "rtl" : "ltr";
-  // Mirror to a cookie so server components render the same language
-  // (read via getServerLang) and the next full load is SSR-correct.
+function applyLang(language: Lang) {
+  setModuleLang(language);
+  document.documentElement.lang = language;
+  document.documentElement.dir = language === "ar" ? "rtl" : "ltr";
   try {
-    document.cookie = `lang=${l}; path=/; max-age=31536000; SameSite=Lax`;
+    document.cookie = `lang=${language}; path=/; max-age=31536000; SameSite=Lax`;
   } catch {
-    /* ignore */
+    // Root direction and React state still apply when cookies are unavailable.
   }
 }
 
-export function LangProvider({ children }: { children: ReactNode }) {
-  const [lang, setLangState] = useState<Lang>("ar");
+export function LangProvider({ children, initialLang }: { children: ReactNode; initialLang: Lang }) {
+  const router = useRouter();
+  const [lang, setLangState] = useState<Lang>(initialLang);
+  const [isPending, startTransition] = useTransition();
+  const initialized = useRef(false);
 
-  // On mount: hydrate from localStorage (default "ar"). The pre-paint script
-  // in layout.tsx already fixed the document root before first paint; here we
-  // just sync React state and the module variable.
+  // The cookie-derived server language is the only initialization authority.
+  // Synchronize the legacy translation module before descendants render.
+  if (!initialized.current) {
+    setModuleLang(initialLang);
+    initialized.current = true;
+  }
+
   useEffect(() => {
-    let stored: Lang = "ar";
+    setModuleLang(initialLang);
+    setLangState(initialLang);
+    applyLang(initialLang);
     try {
-      const v = localStorage.getItem("lang");
-      if (v === "en" || v === "ar") stored = v;
+      localStorage.setItem("lang", initialLang);
     } catch {
-      /* ignore */
+      // The cookie remains authoritative when storage is unavailable.
     }
-    applyLang(stored);
-    setLangState(stored);
-  }, []);
+  }, [initialLang]);
 
-  const setLang = useCallback((l: Lang) => {
-    applyLang(l);
-    setLangState(l);
+  const setLang = useCallback((language: Lang) => {
+    if (language === lang) return;
+    applyLang(language);
+    setLangState(language);
     try {
-      localStorage.setItem("lang", l);
+      localStorage.setItem("lang", language);
     } catch {
-      /* ignore */
+      // The cookie and React state still provide the selected language.
     }
-  }, []);
+    startTransition(() => router.refresh());
+  }, [lang, router]);
 
-  return (
-    <LangContext.Provider value={{ lang, setLang }}>
-      {children}
-    </LangContext.Provider>
-  );
+  const value = useMemo(() => ({ lang, setLang, isPending }), [lang, setLang, isPending]);
+
+  return <LangContext.Provider value={value}>{children}</LangContext.Provider>;
 }
 
 export function useLang(): LangContextValue {
   return useContext(LangContext);
 }
 
-/**
- * Icon button in the same visual pattern as ThemeToggle. Shows the two-letter
- * label of the OTHER language: "EN" while Arabic is active, "ع" while English
- * is active. Clicking switches the language.
- */
 export function LanguageToggle() {
-  const { lang, setLang } = useLang();
+  const { lang, setLang, isPending } = useLang();
   const next: Lang = lang === "ar" ? "en" : "ar";
   const label = next === "en" ? "English" : "العربية";
 
@@ -85,8 +83,10 @@ export function LanguageToggle() {
       type="button"
       onClick={() => setLang(next)}
       aria-label={label}
+      aria-busy={isPending}
+      disabled={isPending}
       title={label}
-      className="relative inline-flex h-10 w-10 items-center justify-center rounded-xl border border-border bg-card text-foreground transition hover:bg-muted active:scale-[0.98] focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+      className="relative inline-flex h-10 w-10 items-center justify-center rounded-xl border border-border bg-card text-foreground transition hover:bg-muted active:scale-[0.98] focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:cursor-wait disabled:opacity-60"
     >
       <span className="text-xs font-bold" dir="ltr">
         {lang === "ar" ? "EN" : "ع"}
