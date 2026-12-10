@@ -5,7 +5,7 @@ import fs from "fs/promises";
 import crypto from "crypto";
 import { db } from "@/db";
 import { auditLogs, approvalRequests, notifications, documents } from "@/db/schema";
-import { inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
 import { API_CONTEXT_HEADER, LOGIN_CONTEXT_HEADER, SESSION_COOKIE, verifySession } from "@/lib/session";
 import { resolveServerSession, type AuthSessionContext } from "@/lib/session-store";
 import type { User, Document } from "@/db/schema";
@@ -127,7 +127,7 @@ export async function getCurrentUser(): Promise<User | null> {
  * Rules (in order):
  * 1. `null` user → denied.
  * 2. `admin` → always allowed.
- * 3. `staff` cannot access `confidential` documents outside their department.
+ * 3. `staff` cannot access `confidential` documents, including their own uploads.
  * 4. Otherwise allowed if the document belongs to the user's department or
  *    was uploaded by the user.
  */
@@ -136,6 +136,29 @@ export function canAccessDocument(user: User | null, doc: Document): boolean {
   if (user.role === "admin") return true;
   if (doc.confidential && user.role === "staff") return false;
   return doc.departmentId === user.departmentId || doc.uploadedById === user.id;
+}
+
+/**
+ * SQL counterpart of {@link canAccessDocument} for pages, counts and exports.
+ * Live rows are the default for every caller; including deleted rows must be an
+ * explicit trash/admin decision rather than an accidental missing WHERE clause.
+ */
+export function documentVisibilityPredicate(
+  user: User | null,
+  opts: { includeDeleted?: boolean } = {},
+): SQL {
+  const live = opts.includeDeleted ? undefined : isNull(documents.deletedAt);
+  if (!user) return and(live, sql`0`)!;
+  if (user.role === "admin") return live ?? sql`1 = 1`;
+
+  const sameDepartment = user.departmentId === null
+    ? isNull(documents.departmentId)
+    : eq(documents.departmentId, user.departmentId);
+  const ownership = or(sameDepartment, eq(documents.uploadedById, user.id))!;
+  const roleScope = user.role === "staff"
+    ? and(ownership, eq(documents.confidential, 0))!
+    : ownership;
+  return live ? and(live, roleScope)! : roleScope;
 }
 
 /**

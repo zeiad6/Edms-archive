@@ -1,17 +1,26 @@
 import { Building2, Plus, Files, Users as UsersIcon, Pencil, Trash2 } from "lucide-react";
+import { redirect } from "next/navigation";
 import { db } from "@/db";
 import { departments, documents, users } from "@/db/schema";
-import { eq, sql } from "drizzle-orm";
+import { and, eq, isNull, or, sql } from "drizzle-orm";
 import { createDepartment } from "@/actions/departments";
 import { Card, PageHeader } from "@/components/ui";
 import { DepartmentsGrid } from "@/components/grids/departments-grid";
 import { ts } from "@/lib/i18n";
 import { getServerLang } from "@/lib/server-lang";
+import { documentVisibilityPredicate, getCurrentUser } from "@/lib/server";
 
 export const dynamic = "force-dynamic";
 
 export default async function DepartmentsPage() {
   const lang = await getServerLang();
+  const user = await getCurrentUser();
+  if (!user) redirect("/login");
+
+  const visibility = documentVisibilityPredicate(user);
+  const ownDepartment = user.departmentId === null
+    ? isNull(departments.id)
+    : eq(departments.id, user.departmentId);
   const depts = await db
     .select({
       id: departments.id,
@@ -21,11 +30,14 @@ export default async function DepartmentsPage() {
       description: departments.description,
       color: departments.color,
       docs: sql<number>`count(distinct ${documents.id})`,
-      members: sql<number>`count(distinct ${users.id})`,
+      members: user.role === "admin"
+        ? sql<number>`count(distinct ${users.id})`
+        : sql<number>`count(distinct CASE WHEN ${ownDepartment} THEN ${users.id} END)`,
     })
     .from(departments)
-    .leftJoin(documents, eq(documents.departmentId, departments.id))
+    .leftJoin(documents, and(eq(documents.departmentId, departments.id), visibility))
     .leftJoin(users, eq(users.departmentId, departments.id))
+    .where(user.role === "admin" ? undefined : or(ownDepartment, eq(documents.uploadedById, user.id)))
     .groupBy(departments.id)
     .orderBy(departments.name);
 

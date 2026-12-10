@@ -95,11 +95,34 @@ export function toggleSelectedId(selected: ReadonlySet<number>, id: number): Set
   return next;
 }
 
-/**
- * Operates only on the server-provided rows. Server pagination and a truthful
- * archive-wide total must be supplied by the page owner; they are not inferred here.
- */
-export function DocumentsPageClient({ rows }: { rows: DocRow[] }) {
+export interface DocumentPagination {
+  page: number;
+  pageSize: number;
+  total: number;
+  totalPages: number;
+}
+
+export interface DocumentFilterCounts {
+  all: number;
+  active: number;
+  pending: number;
+  archived: number;
+  draft: number;
+  confidential: number;
+}
+
+/** Selection and instant search are deliberately scoped to this server page. */
+export function DocumentsPageClient({
+  rows,
+  pagination,
+  filterCounts,
+  activeFilter,
+}: {
+  rows: DocRow[];
+  pagination: DocumentPagination;
+  filterCounts: DocumentFilterCounts;
+  activeFilter: string;
+}) {
   const { lang } = useLang();
   const router = useRouter();
   const [selectedIds, setSelectedIds] = useState<Set<number>>(() => new Set());
@@ -194,33 +217,29 @@ export function DocumentsPageClient({ rows }: { rows: DocRow[] }) {
   const handleGridSelection = useCallback((selectedRows: DocRow[]) => {
     setSelectedIds(new Set(selectedRows.map((row) => row.id)));
   }, []);
-  const [activeFilter, setActiveFilter] = useState<string>("all");
   const [clientSearch, setClientSearch] = useState<string>("");
 
-  const counts = useMemo(() => {
-    let active = 0;
-    let pending = 0;
-    let archived = 0;
-    let draft = 0;
-    let confidential = 0;
-    for (const r of rows) {
-      if (r.status === "active") active++;
-      else if (r.status === "pending_review") pending++;
-      else if (r.status === "archived") archived++;
-      else if (r.status === "draft") draft++;
-      if (r.confidential) confidential++;
+  const navigate = useCallback((updates: Record<string, string | null>) => {
+    clearSelection();
+    const params = new URLSearchParams(window.location.search);
+    for (const [key, value] of Object.entries(updates)) {
+      if (value) params.set(key, value);
+      else params.delete(key);
     }
-    return { all: rows.length, active, pending, archived, draft, confidential };
-  }, [rows]);
+    const query = params.toString();
+    router.push(`${window.location.pathname}${query ? `?${query}` : ""}`);
+  }, [router, clearSelection]);
+
+  const selectQuickFilter = useCallback((filter: string) => {
+    navigate({
+      status: filter === "all" || filter === "confidential" ? null : filter,
+      confidential: filter === "confidential" ? "1" : null,
+      page: "1",
+    });
+  }, [navigate]);
 
   const filteredRows = useMemo(() => {
     return rows.filter((r) => {
-      if (activeFilter === "confidential") {
-        if (!r.confidential) return false;
-      } else if (activeFilter !== "all") {
-        if (r.status !== activeFilter) return false;
-      }
-
       if (clientSearch.trim()) {
         const q = clientSearch.toLowerCase().trim();
         const titleMatch = r.title.toLowerCase().includes(q);
@@ -232,7 +251,7 @@ export function DocumentsPageClient({ rows }: { rows: DocRow[] }) {
 
       return true;
     });
-  }, [rows, activeFilter, clientSearch]);
+  }, [rows, clientSearch]);
 
   const visibleIds = useMemo(() => new Set(filteredRows.map((row) => row.id)), [filteredRows]);
   useEffect(() => {
@@ -401,7 +420,7 @@ export function DocumentsPageClient({ rows }: { rows: DocRow[] }) {
           {t("مستندات محددة: {n}", { n: formatNumber(selected.length, lang) })}
         </span>
         <span className="text-[11px] text-muted-foreground">
-          {lang === "en" ? "Current filtered view only" : "ضمن العرض المُصفّى الحالي فقط"}
+          {lang === "en" ? "Current filtered server page only" : "ضمن الصفحة الحالية المُصفّاة من الخادم فقط"}
         </span>
         <div className="flex flex-wrap items-center gap-1.5">
           {/* Tag Popover (downward with collisionPadding) */}
@@ -552,7 +571,7 @@ export function DocumentsPageClient({ rows }: { rows: DocRow[] }) {
         <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label={lang === "en" ? "Quick filters" : "تصفية سريعة"}>
           <button
             type="button"
-            onClick={() => setActiveFilter("all")}
+            onClick={() => selectQuickFilter("all")}
             aria-pressed={activeFilter === "all"}
             className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition-all ${
               activeFilter === "all"
@@ -562,13 +581,13 @@ export function DocumentsPageClient({ rows }: { rows: DocRow[] }) {
           >
             <span>{t("الكل")}</span>
             <span className="tnum rounded-full bg-black/10 px-1.5 py-0.2 text-[10px] dark:bg-white/10">
-              {counts.all}
+              {filterCounts.all}
             </span>
           </button>
 
           <button
             type="button"
-            onClick={() => setActiveFilter("active")}
+            onClick={() => selectQuickFilter("active")}
             aria-pressed={activeFilter === "active"}
             className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition-all ${
               activeFilter === "active"
@@ -579,13 +598,13 @@ export function DocumentsPageClient({ rows }: { rows: DocRow[] }) {
             <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
             <span>{t("سارية")}</span>
             <span className="tnum rounded-full bg-black/10 px-1.5 py-0.2 text-[10px] dark:bg-white/10">
-              {counts.active}
+              {filterCounts.active}
             </span>
           </button>
 
           <button
             type="button"
-            onClick={() => setActiveFilter("pending_review")}
+            onClick={() => selectQuickFilter("pending_review")}
             aria-pressed={activeFilter === "pending_review"}
             className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition-all ${
               activeFilter === "pending_review"
@@ -596,13 +615,13 @@ export function DocumentsPageClient({ rows }: { rows: DocRow[] }) {
             <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
             <span>{t("قيد المراجعة")}</span>
             <span className="tnum rounded-full bg-black/10 px-1.5 py-0.2 text-[10px] dark:bg-white/10">
-              {counts.pending}
+              {filterCounts.pending}
             </span>
           </button>
 
           <button
             type="button"
-            onClick={() => setActiveFilter("archived")}
+            onClick={() => selectQuickFilter("archived")}
             aria-pressed={activeFilter === "archived"}
             className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition-all ${
               activeFilter === "archived"
@@ -613,13 +632,13 @@ export function DocumentsPageClient({ rows }: { rows: DocRow[] }) {
             <span className="h-1.5 w-1.5 rounded-full bg-sky-500" />
             <span>{t("مؤرشفة")}</span>
             <span className="tnum rounded-full bg-black/10 px-1.5 py-0.2 text-[10px] dark:bg-white/10">
-              {counts.archived}
+              {filterCounts.archived}
             </span>
           </button>
 
           <button
             type="button"
-            onClick={() => setActiveFilter("draft")}
+            onClick={() => selectQuickFilter("draft")}
             aria-pressed={activeFilter === "draft"}
             className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition-all ${
               activeFilter === "draft"
@@ -630,13 +649,13 @@ export function DocumentsPageClient({ rows }: { rows: DocRow[] }) {
             <span className="h-1.5 w-1.5 rounded-full bg-slate-400" />
             <span>{t("مسودة")}</span>
             <span className="tnum rounded-full bg-black/10 px-1.5 py-0.2 text-[10px] dark:bg-white/10">
-              {counts.draft}
+              {filterCounts.draft}
             </span>
           </button>
 
           <button
             type="button"
-            onClick={() => setActiveFilter("confidential")}
+            onClick={() => selectQuickFilter("confidential")}
             aria-pressed={activeFilter === "confidential"}
             className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition-all ${
               activeFilter === "confidential"
@@ -647,7 +666,7 @@ export function DocumentsPageClient({ rows }: { rows: DocRow[] }) {
             <Lock className="h-3 w-3" />
             <span>{t("سرية")}</span>
             <span className="tnum rounded-full bg-black/10 px-1.5 py-0.2 text-[10px] dark:bg-white/10">
-              {counts.confidential}
+              {filterCounts.confidential}
             </span>
           </button>
         </div>
@@ -658,10 +677,10 @@ export function DocumentsPageClient({ rows }: { rows: DocRow[] }) {
             <Search className="pointer-events-none absolute start-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
             <input
               type="search"
-              aria-label={lang === "en" ? "Quick filter by title or number" : "فلترة سريعة بالاسم أو الرقم..."}
+              aria-label={lang === "en" ? "Filter this page by title or number" : "فلترة الصفحة الحالية بالاسم أو الرقم..."}
               value={clientSearch}
               onChange={(e) => setClientSearch(e.target.value)}
-              placeholder={lang === "en" ? "Quick filter by title or number…" : "فلترة سريعة بالاسم أو الرقم..."}
+              placeholder={lang === "en" ? "Filter this page…" : "فلترة الصفحة الحالية..."}
               className="h-8.5 w-full rounded-xl border border-border bg-card ps-8 pe-7 text-xs text-foreground placeholder:text-muted-foreground focus:border-primary/50 focus:outline-none focus:ring-2 focus:ring-primary/20"
             />
             {clientSearch && (
@@ -717,8 +736,8 @@ export function DocumentsPageClient({ rows }: { rows: DocRow[] }) {
 
           <div className="tnum text-[11px] font-medium text-muted-foreground whitespace-nowrap">
             {lang === "en"
-              ? `Showing ${formatNumber(filteredRows.length, lang)} of ${formatNumber(rows.length, lang)} loaded records`
-              : t("عرض {shown} من {all}", { shown: formatNumber(filteredRows.length, lang), all: formatNumber(rows.length, lang) })}
+              ? `${formatNumber(filteredRows.length, lang)} shown on this page · ${formatNumber(pagination.total, lang)} total matches`
+              : `${formatNumber(filteredRows.length, lang)} في هذه الصفحة · ${formatNumber(pagination.total, lang)} نتيجة إجمالاً`}
           </div>
         </div>
       </div>
@@ -745,7 +764,7 @@ export function DocumentsPageClient({ rows }: { rows: DocRow[] }) {
               <p className="mt-2 max-w-md text-sm leading-6 text-muted-foreground">
                 {rows.length === 0
                   ? t("لا توجد مستندات متاحة لك حالياً")
-                  : (lang === "en" ? "Clear the quick search or status filter to see the loaded documents again." : "امسح البحث السريع أو فلتر الحالة لعرض المستندات المحمّلة مجدداً.")}
+                  : (lang === "en" ? "Clear the page search or status filter to see matching documents again." : "امسح بحث الصفحة أو فلتر الحالة لعرض المستندات المطابقة مجدداً.")}
               </p>
               {rows.length === 0 ? (
                 <Link href="/upload" className="mt-5 inline-flex h-10 items-center rounded-xl bg-primary px-4 text-sm font-bold text-primary-foreground shadow-sm transition hover:bg-primary/90">
@@ -756,7 +775,7 @@ export function DocumentsPageClient({ rows }: { rows: DocRow[] }) {
                   type="button"
                   onClick={() => {
                     setClientSearch("");
-                    setActiveFilter("all");
+                    selectQuickFilter("all");
                   }}
                   className="mt-5 inline-flex h-10 items-center rounded-xl border border-border bg-card px-4 text-sm font-semibold text-foreground shadow-sm transition hover:bg-muted"
                 >
@@ -857,6 +876,51 @@ export function DocumentsPageClient({ rows }: { rows: DocRow[] }) {
           })}
         </div>
       )}
+
+      <nav
+        aria-label={lang === "en" ? "Document pages" : "صفحات المستندات"}
+        className="mt-4 flex shrink-0 flex-wrap items-center justify-between gap-3 rounded-2xl border border-border bg-card px-4 py-3 text-xs shadow-sm"
+        data-page={pagination.page}
+        data-page-size={pagination.pageSize}
+        data-total={pagination.total}
+        data-total-pages={pagination.totalPages}
+      >
+        <span className="tnum text-muted-foreground">
+          {lang === "en"
+            ? `Page ${pagination.page} of ${pagination.totalPages} · ${pagination.total} records`
+            : `الصفحة ${formatNumber(pagination.page, lang)} من ${formatNumber(pagination.totalPages, lang)} · ${formatNumber(pagination.total, lang)} مستند`}
+        </span>
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="flex items-center gap-1.5 text-muted-foreground">
+            <span>{lang === "en" ? "Page size" : "حجم الصفحة"}</span>
+            <select
+              value={pagination.pageSize}
+              onChange={(event) => navigate({ pageSize: event.target.value, page: "1" })}
+              className="h-8 rounded-lg border border-border bg-card px-2 text-xs text-foreground"
+            >
+              {[...new Set([25, 50, 100, pagination.pageSize])].sort((a, b) => a - b).map((size) => (
+                <option key={size} value={size}>{size}</option>
+              ))}
+            </select>
+          </label>
+          <button
+            type="button"
+            disabled={pagination.page <= 1}
+            onClick={() => navigate({ page: String(pagination.page - 1) })}
+            className="h-8 rounded-lg border border-border px-3 font-semibold text-foreground transition hover:bg-muted disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            {lang === "en" ? "Previous" : t("السابق")}
+          </button>
+          <button
+            type="button"
+            disabled={pagination.page >= pagination.totalPages}
+            onClick={() => navigate({ page: String(pagination.page + 1) })}
+            className="h-8 rounded-lg border border-border px-3 font-semibold text-foreground transition hover:bg-muted disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            {lang === "en" ? "Next" : t("التالي")}
+          </button>
+        </div>
+      </nav>
 
       {/* Quick Preview Side Drawer */}
       <Dialog.Root open={previewDoc !== null} onOpenChange={(open) => { if (!open) closePreview(); }}>
@@ -1082,23 +1146,24 @@ export function CsvExportButton() {
       if (typeof window !== "undefined") {
         const currentSp = new URLSearchParams(window.location.search);
         for (const [k, v] of currentSp.entries()) {
-          if (v && k !== "type") {
+          if (v && k !== "page" && k !== "pageSize") {
             params.set(k === "type" ? "docType" : k, v);
           }
         }
         const form = e.currentTarget.closest("form");
         if (form) {
           const fd = new FormData(form);
-          const qVal = String(fd.get("q") || "").trim();
-          const statusVal = String(fd.get("status") || "").trim();
-          const deptVal = String(fd.get("dept") || "").trim();
-          const typeVal = String(fd.get("type") || "").trim();
-          const folderVal = String(fd.get("folder") || "").trim();
-          if (qVal) params.set("q", qVal);
-          if (statusVal) params.set("status", statusVal);
-          if (deptVal) params.set("dept", deptVal);
-          if (typeVal) params.set("docType", typeVal);
-          if (folderVal) params.set("folder", folderVal);
+          const formFilters = [
+            ["q", String(fd.get("q") || "").trim()],
+            ["status", String(fd.get("status") || "").trim()],
+            ["dept", String(fd.get("dept") || "").trim()],
+            ["docType", String(fd.get("type") || "").trim()],
+            ["folder", String(fd.get("folder") || "").trim()],
+          ] as const;
+          for (const [key, value] of formFilters) {
+            if (value) params.set(key, value);
+            else params.delete(key);
+          }
         }
       }
 

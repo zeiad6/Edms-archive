@@ -12,10 +12,10 @@ import {
   users,
   approvalRequests,
 } from "@/db/schema";
-import { count, eq, desc, isNull, and, sql } from "drizzle-orm";
+import { count, eq, desc, isNull, and, or, sql } from "drizzle-orm";
 import { BarChart3, GitBranch, LayoutGrid, TrendingUp } from "lucide-react";
 import { PageHeader } from "@/components/ui";
-import { getCurrentUser, canAccessDocument } from "@/lib/server";
+import { canAccessDocument, documentVisibilityPredicate, getCurrentUser } from "@/lib/server";
 import {
   getStatusCount,
   generateMonthDates,
@@ -44,6 +44,10 @@ export default async function AnalyticsPage() {
   if (!user) redirect("/login");
 
   const monthDates = generateMonthDates();
+  const visibility = documentVisibilityPredicate(user);
+  const ownDepartment = user.departmentId === null
+    ? isNull(departments.id)
+    : eq(departments.id, user.departmentId);
 
   const [
     totals,
@@ -62,19 +66,19 @@ export default async function AnalyticsPage() {
     db
       .select({ count: count() })
       .from(documents)
-      .where(isNull(documents.deletedAt)),
+      .where(visibility),
 
     // Total storage used
     db
       .select({ size: sql<number>`coalesce(sum(${documents.fileSize}), 0)` })
       .from(documents)
-      .where(isNull(documents.deletedAt)),
+      .where(visibility),
 
     // Documents by status
     db
       .select({ status: documents.status, c: sql<number>`CAST(count(*) AS INTEGER)` })
       .from(documents)
-      .where(isNull(documents.deletedAt))
+      .where(visibility)
       .groupBy(documents.status),
 
     // Documents per department (with color), departments with 0 docs included
@@ -85,8 +89,8 @@ export default async function AnalyticsPage() {
         c: sql<number>`CAST(count(${documents.id}) AS INTEGER)`,
       })
       .from(departments)
-      .leftJoin(documents, eq(documents.departmentId, departments.id))
-      .where(isNull(documents.deletedAt))
+      .leftJoin(documents, and(eq(documents.departmentId, departments.id), visibility))
+      .where(user.role === "admin" ? undefined : or(ownDepartment, eq(documents.uploadedById, user.id)))
       .groupBy(departments.id, departments.name, departments.color)
       .orderBy(desc(sql`count(${documents.id})`)),
 
@@ -99,7 +103,7 @@ export default async function AnalyticsPage() {
       })
       .from(documents)
       .leftJoin(docTypes, eq(documents.docType, docTypes.name))
-      .where(isNull(documents.deletedAt))
+      .where(visibility)
       .groupBy(documents.docType, docTypes.color)
       .orderBy(desc(sql`count(*)`)),
 
@@ -110,8 +114,10 @@ export default async function AnalyticsPage() {
         color: tags.color,
         c: sql<number>`CAST(count(${documentTags.tagId}) AS INTEGER)`,
       })
-      .from(tags)
-      .leftJoin(documentTags, eq(documentTags.tagId, tags.id))
+      .from(documents)
+      .innerJoin(documentTags, eq(documentTags.documentId, documents.id))
+      .innerJoin(tags, eq(documentTags.tagId, tags.id))
+      .where(visibility)
       .groupBy(tags.id, tags.name, tags.color)
       .orderBy(desc(sql`count(${documentTags.tagId})`))
       .limit(12),
@@ -127,7 +133,7 @@ export default async function AnalyticsPage() {
       .from(documents)
       .leftJoin(departments, eq(documents.departmentId, departments.id))
       .leftJoin(users, eq(documents.uploadedById, users.id))
-      .where(isNull(documents.deletedAt))
+      .where(visibility)
       .orderBy(desc(documents.createdAt))
       .limit(5),
 
@@ -140,7 +146,7 @@ export default async function AnalyticsPage() {
       })
       .from(documents)
       .innerJoin(users, eq(documents.uploadedById, users.id))
-      .where(isNull(documents.deletedAt))
+      .where(visibility)
       .groupBy(users.id, users.name, users.avatarColor)
       .orderBy(desc(sql`count(*)`))
       .limit(5),
@@ -153,7 +159,7 @@ export default async function AnalyticsPage() {
       })
       .from(documents)
       .leftJoin(folders, eq(documents.folderId, folders.id))
-      .where(isNull(documents.deletedAt))
+      .where(visibility)
       .groupBy(folders.name)
       .orderBy(desc(count()))
       .limit(8),
@@ -162,8 +168,13 @@ export default async function AnalyticsPage() {
     db
       .select({ c: count() })
       .from(approvalRequests)
+      .innerJoin(documents, eq(approvalRequests.documentId, documents.id))
       .where(
-        sql`${approvalRequests.assignedToId} = ${user.id} AND ${approvalRequests.status} = 'pending'`
+        and(
+          visibility,
+          eq(approvalRequests.assignedToId, user.id),
+          eq(approvalRequests.status, "pending")
+        )
       ),
 
     // Monthly trend: docs per month over the last 6 months — one GROUP BY query
@@ -175,7 +186,7 @@ export default async function AnalyticsPage() {
       })
       .from(documents)
       .where(
-        and(sql`${documents.createdAt} >= ${monthDates[0].start}`, isNull(documents.deletedAt))
+        and(sql`${documents.createdAt} >= ${monthDates[0].start}`, visibility)
       )
       .groupBy(sql`strftime('%Y-%m', ${documents.createdAt})`),
   ]);
