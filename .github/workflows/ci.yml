@@ -2,106 +2,84 @@ name: CI
 
 on:
   workflow_dispatch:
+  workflow_call:
   push:
     branches: [main, master]
   pull_request:
     branches: [main, master]
 
-# Least privilege: jobs here only read the repo. Release writes live in release.yml.
 permissions:
   contents: read
 
-# A newer push to the same branch cancels the superseded run.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_call' }}
 
 jobs:
   lint-and-test:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          node-version: '24'
-          cache: 'npm'
-
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
       - name: Install dependencies
-        # See note above: the lockfile is generated on Linux and cannot
-        # list Windows-only optional deps (electron-winstaller). Installing
-        # with optional deps included keeps `npm ci` from rejecting the
-        # lockfile as out of sync; the missing packages are not needed on
-        # the jobs that run here.
         run: npm ci --include=optional
-
       - name: TypeScript typecheck
-        run: npx tsc --noEmit
-
-      - name: ESLint
-        run: npx eslint src/ --max-warnings=0
-
-      - name: Run tests
-        run: npx vitest run
-
-  security-scan:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-
-      # TruffleHog is not an npm package (`npx @trufflesecurity/trufflehog`
-      # 404s); run the official image. Scans the checkout before `npm ci` so
-      # node_modules is not in scope; --fail exits non-zero on a live secret.
-      - name: Check for secrets
-        run: docker run --rm -v "$PWD:/pwd" trufflesecurity/trufflehog:latest filesystem /pwd --only-verified --fail
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+        run: npm run typecheck
+      - name: Whole-repository ESLint
+        run: npm run lint -- --max-warnings=0
+      - name: Unit and integration tests
+        run: npm test
+      - name: Coverage
+        run: npm run test:coverage
+      - name: Repository and vendored-worker validation
+        run: |
+          set -o pipefail
+          node scripts/validate-repository.mjs | tee repository-validation.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
         with:
-          node-version: '24'
-          cache: 'npm'
-
-      - name: Install dependencies
-        # See note above: the lockfile is generated on Linux and cannot
-        # list Windows-only optional deps (electron-winstaller). Installing
-        # with optional deps included keeps `npm ci` from rejecting the
-        # lockfile as out of sync; the missing packages are not needed on
-        # the jobs that run here.
-        run: npm ci --include=optional
-
-      - name: Run security audit
-        run: npm audit --omit=dev --audit-level=high
+          name: ci-test-evidence
+          path: |
+            coverage/
+            repository-validation.json
+          if-no-files-found: ignore
+          retention-days: 14
 
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
-    needs: [lint-and-test, security-scan]
+    timeout-minutes: 25
+    needs: [lint-and-test]
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: '24'
-          cache: 'npm'
-
+          node-version-file: .nvmrc
+          cache: npm
       - name: Install dependencies
-        # See note above: the lockfile is generated on Linux and cannot
-        # list Windows-only optional deps (electron-winstaller). Installing
-        # with optional deps included keeps `npm ci` from rejecting the
-        # lockfile as out of sync; the missing packages are not needed on
-        # the jobs that run here.
         run: npm ci --include=optional
-
-      - name: Build
-        # `next build` sets NODE_ENV=production and prerendering imports
-        # src/lib/env.ts, which hard-fails without a >=32 char AUTH_SECRET.
-        # Build-time placeholder only — the packaged app generates a fresh
-        # per-install secret (electron/main.cjs:ensureAuthSecret).
+      - name: Production build
         env:
-          AUTH_SECRET: ${{ secrets.AUTH_SECRET || 'build-only-placeholder-not-a-real-secret-0123456789abcdef' }}
-        # Prerender opens file:./data/edms.db (SQLITE_CANTOPEN without the dir).
-        run: mkdir -p data && npm run build
+          AUTH_SECRET: build-only-placeholder-not-a-real-secret-0123456789abcdef
+        run: |
+          set -o pipefail
+          mkdir -p data
+          npm run build 2>&1 | tee build.log
+      - name: Record build identity
+        run: |
+          printf 'commit=%s\nnode=%s\n' "$GITHUB_SHA" "$(node --version)" > build-manifest.txt
+          test -f .next/BUILD_ID && printf 'build_id=%s\n' "$(cat .next/BUILD_ID)" >> build-manifest.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: ci-build-evidence
+          path: |
+            build.log
+            build-manifest.txt
+          if-no-files-found: ignore
+          retention-days: 14

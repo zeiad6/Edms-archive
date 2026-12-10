@@ -1,0 +1,50 @@
+name: Database compatibility
+
+on:
+  workflow_dispatch:
+  workflow_call:
+  pull_request:
+    branches: [main, master]
+  push:
+    branches: [main, master]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: database-compatibility-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  migration-matrix:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci --include=optional
+      - name: Fresh, legacy, WAL, rollback and restore integration tests
+        run: |
+          set -o pipefail
+          npx vitest run src/lib/__tests__/migration-safety.test.ts src/lib/__tests__/upgrade-safety.test.ts src/lib/__tests__/*backup-restore-safety*.test.ts src/lib/__tests__/*auth-lifecycle*.test.ts 2>&1 | tee database-compatibility.log
+      - name: Isolated seed invariant check
+        env:
+          DATABASE_URL: file:${{ runner.temp }}/edms-seed-check.db
+          AUTH_SECRET: ci-only-not-a-production-secret-0123456789abcdef
+        run: |
+          set -o pipefail
+          npm run db:seed:check 2>&1 | tee seed-check.log
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: database-compatibility-evidence
+          path: |
+            database-compatibility.log
+            seed-check.log
+          if-no-files-found: ignore
+          retention-days: 14
