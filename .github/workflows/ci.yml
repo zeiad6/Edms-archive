@@ -51,6 +51,36 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+  lockfile:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/engineering/enterprise-modernization'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: true
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - name: Resolve reviewed manifest changes without lifecycle scripts
+        run: npm install --package-lock-only --ignore-scripts
+      - name: Verify frozen installation
+        run: npm ci --include=optional --ignore-scripts
+      - name: Commit cloud-generated lockfile
+        run: |
+          if git diff --quiet -- package-lock.json; then
+            echo "No lockfile change"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add package-lock.json
+          git commit -m "chore(deps): regenerate lockfile on GitHub Actions"
+          git push origin "HEAD:${GITHUB_REF#refs/heads/}"
+
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 25
