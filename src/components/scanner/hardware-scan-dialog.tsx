@@ -112,6 +112,7 @@ export function HardwareScanDialog({ open, onOpenChange, onAdopt }: HardwareScan
   useEffect(() => {
     if (open) {
       setErr("");
+      setAdopting(false);
       void loadDevices();
     }
   }, [open, loadDevices]);
@@ -202,6 +203,7 @@ export function HardwareScanDialog({ open, onOpenChange, onAdopt }: HardwareScan
       onOpenChange(false);
     } catch (e) {
       setErr(e instanceof Error ? t(e.message) : t("تعذر إضافة الصفحات"));
+    } finally {
       setAdopting(false);
     }
   }

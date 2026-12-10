@@ -7,14 +7,12 @@ import { useLang } from "@/components/lang-provider";
 
 export function FileItemRow({
   item,
-  index,
   busy,
   onRemove,
 }: {
   item: FileItem;
-  index: number;
   busy: boolean;
-  onRemove: (i: number) => void;
+  onRemove: (id: string) => void;
 }) {
   useLang(); // re-render on language toggle
   const preview = useMemo(() => {
@@ -54,8 +52,9 @@ export function FileItemRow({
         {!busy && !item.done && (
           <button
             type="button"
-            onClick={() => onRemove(index)}
-            className="rounded-lg p-1.5 text-muted-foreground transition hover:bg-rose-500/10 hover:text-rose-500 active:scale-90"
+            onClick={() => onRemove(item.id)}
+            aria-label={t("إزالة الملف {name}", { name: item.file.name })}
+            className="rounded-lg p-1.5 text-muted-foreground transition hover:bg-rose-500/10 hover:text-rose-500 active:scale-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <X className="h-4 w-4" />
           </button>

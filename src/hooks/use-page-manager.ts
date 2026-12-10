@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useCallback } from "react";
+import { useState, useCallback, useEffect, useRef } from "react";
 import { scanBarcodeFromDataUrl, parseDocumentRefFromBarcode } from "@/lib/barcode-scanner";
 
 /** A single scanned page with optional barcode metadata. */
@@ -8,10 +8,17 @@ export interface ScannedPage {
   id: string;
   dataUrl: string;
   barcode?: { format: string; text: string } | null;
+  barcodePending?: boolean;
+  /** Generated sample pages must remain distinguishable from real scans. */
+  simulated?: boolean;
 }
 
 /** Barcode detection lifecycle state. */
 export type BarcodeStatus = "idle" | "scanning" | "found" | "none";
+
+export interface AddScannedPageOptions {
+  simulated?: boolean;
+}
 
 let _pid = 0;
 function nextId() {
@@ -19,59 +26,89 @@ function nextId() {
 }
 
 /**
- * Manages scanned page state: add (with barcode detection), remove,
- * reorder (drag), clear, and barcode status tracking.
+ * Adds placeholders synchronously in capture order. Barcode promises only
+ * enrich their own placeholder, so out-of-order detection cannot reorder pages.
  */
 export function usePageManager(docNumberRef?: React.RefObject<HTMLInputElement | null>) {
   const [pages, setPages] = useState<ScannedPage[]>([]);
   const [barcodeStatus, setBarcodeStatus] = useState<BarcodeStatus>("idle");
+  const generationRef = useRef(0);
+  const mountedRef = useRef(true);
+  const pendingRef = useRef(0);
+  const sequenceRef = useRef(0);
+  const outcomesRef = useRef(new Map<number, Exclude<BarcodeStatus, "idle" | "scanning">>([]));
 
-  /**
-   * Append a scanned page and attempt barcode detection on the image.
-   * If a barcode is found and contains a document reference, the
-   * `docNumberRef` input is auto-filled.
-   */
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      generationRef.current += 1;
+    };
+  }, []);
+
   const addPageWithBarcode = useCallback(
-    async (dataUrl: string, fallbackDocNumber?: string) => {
+    async (dataUrl: string, fallbackDocNumber?: string, options: AddScannedPageOptions = {}) => {
+      const generation = generationRef.current;
+      const sequence = ++sequenceRef.current;
+      const id = nextId();
+      pendingRef.current += 1;
+      outcomesRef.current.delete(sequence);
       setBarcodeStatus("scanning");
-      let barcode: { format: string; text: string } | null = null;
+      setPages((prev) => [
+        ...prev,
+        {
+          id,
+          dataUrl,
+          barcode: null,
+          barcodePending: true,
+          simulated: options.simulated === true,
+        },
+      ]);
 
+      let barcode: { format: string; text: string } | null = null;
       try {
         const result = await scanBarcodeFromDataUrl(dataUrl);
-        if (result) {
-          barcode = { format: result.format, text: result.text };
-          setBarcodeStatus("found");
+        if (result) barcode = { format: result.format, text: result.text };
 
-          const parsed = parseDocumentRefFromBarcode(result.text);
-          if (parsed.isValid && parsed.docNumber && docNumberRef?.current) {
-            docNumberRef.current.value = parsed.docNumber;
-          }
-        } else {
-          setBarcodeStatus("none");
-          if (fallbackDocNumber && docNumberRef?.current) {
-            docNumberRef.current.value = fallbackDocNumber;
-          }
-        }
+        if (!mountedRef.current || generationRef.current !== generation) return;
+        const parsed = result ? parseDocumentRefFromBarcode(result.text) : null;
+        const docNumber = parsed?.isValid && parsed.docNumber ? parsed.docNumber : fallbackDocNumber;
+        if (docNumber && docNumberRef?.current) docNumberRef.current.value = docNumber;
       } catch {
-        setBarcodeStatus("none");
-        if (fallbackDocNumber && docNumberRef?.current) {
+        if (mountedRef.current && generationRef.current === generation && fallbackDocNumber && docNumberRef?.current) {
           docNumberRef.current.value = fallbackDocNumber;
         }
+      } finally {
+        if (mountedRef.current && generationRef.current === generation) {
+          setPages((prev) =>
+            prev.map((page) =>
+              page.id === id ? { ...page, barcode, barcodePending: false } : page,
+            ),
+          );
+          outcomesRef.current.set(sequence, barcode ? "found" : "none");
+          pendingRef.current = Math.max(0, pendingRef.current - 1);
+          if (pendingRef.current === 0) {
+            const latestSequence = Math.max(...outcomesRef.current.keys());
+            setBarcodeStatus(outcomesRef.current.get(latestSequence) ?? "none");
+            outcomesRef.current.clear();
+          } else {
+            setBarcodeStatus("scanning");
+          }
+        }
       }
-
-      setPages((prev) => [...prev, { id: nextId(), dataUrl, barcode }]);
     },
     [docNumberRef],
   );
 
-  /** Remove a single page by its ID. */
+  /** Remove a single page by its stable ID. */
   const removePage = useCallback((id: string) => {
-    setPages((prev) => prev.filter((p) => p.id !== id));
+    setPages((prev) => prev.filter((page) => page.id !== id));
   }, []);
 
-  /** Move a page from `fromIdx` to `toIdx`. */
+  /** Move a page from `fromIdx` to `toIdx`, ignoring stale/out-of-range events. */
   const reorderPage = useCallback((fromIdx: number, toIdx: number) => {
     setPages((prev) => {
+      if (fromIdx === toIdx || fromIdx < 0 || fromIdx >= prev.length || toIdx < 0 || toIdx >= prev.length) return prev;
       const next = [...prev];
       const [moved] = next.splice(fromIdx, 1);
       next.splice(toIdx, 0, moved);
@@ -79,8 +116,11 @@ export function usePageManager(docNumberRef?: React.RefObject<HTMLInputElement |
     });
   }, []);
 
-  /** Reset all state. */
+  /** Reset state and make all outstanding barcode completions obsolete. */
   const clearAll = useCallback(() => {
+    generationRef.current += 1;
+    pendingRef.current = 0;
+    outcomesRef.current.clear();
     setPages([]);
     setBarcodeStatus("idle");
   }, []);

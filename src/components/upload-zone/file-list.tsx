@@ -17,7 +17,7 @@ export function FileList({
   doneCount: number;
   onAdd: () => void;
   onClear: () => void;
-  onRemove: (i: number) => void;
+  onRemove: (id: string) => void;
 }) {
   useLang(); // re-render on language toggle
   return (
@@ -27,25 +27,31 @@ export function FileList({
           <Layers className="h-4 w-4 text-primary" />
           {t("{n} ملف", { n: files.length })}{doneCount > 0 && t(" (تم رفع {n})", { n: doneCount })}
         </span>
-        {!busy && (
+        {busy ? (
+          <button
+            type="button"
+            onClick={onClear}
+            className="min-h-8 rounded-lg px-2 text-xs font-semibold text-rose-600 hover:bg-rose-500/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:text-rose-400"
+          >{t("إلغاء الرفع")}</button>
+        ) : (
           <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={onAdd}
-              className="text-xs font-medium text-primary hover:opacity-80"
+              className="min-h-8 rounded-lg px-1 text-xs font-medium text-primary hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >{t("+ إضافة ملفات")}</button>
             <span className="text-muted-foreground">·</span>
             <button
               type="button"
               onClick={onClear}
-              className="text-xs font-medium text-rose-500 hover:text-rose-400"
-            >{t("إزالة الكل")}</button>
+              className="min-h-8 rounded-lg px-1 text-xs font-medium text-rose-500 hover:text-rose-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >{doneCount === files.length ? t("بدء رفع جديد") : t("إزالة الكل")}</button>
           </div>
         )}
       </div>
       <div className="max-h-72 divide-y divide-border overflow-y-auto">
-        {files.map((item, i) => (
-          <FileItemRow key={i} item={item} index={i} busy={busy} onRemove={onRemove} />
+        {files.map((item) => (
+          <FileItemRow key={item.id} item={item} busy={busy} onRemove={onRemove} />
         ))}
       </div>
     </div>
