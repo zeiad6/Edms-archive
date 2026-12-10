@@ -31,7 +31,6 @@ export function VersionsTabContent({
   canWrite: boolean;
   currentVersion: number;
 }) {
-  useLang(); // re-render on language toggle
   const { lang } = useLang();
   const router = useRouter();
   const submitting = useRef(false);

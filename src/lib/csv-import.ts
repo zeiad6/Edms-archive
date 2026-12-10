@@ -1,7 +1,8 @@
-// Shared types, CSV parser, field definitions and column-mapping helpers
-// for the CSV import wizard.
+// Client-safe CSV types, parser, field definitions and column-mapping helpers.
+// Database lookups live in the server-only import module under app/import/csv.
 
-import { docTypes } from "@/db/schema";
+export const MAX_CSV_FILE_BYTES = 5 * 1024 * 1024;
+export const MAX_CSV_ROWS = 5000;
 
 export type Step = "upload" | "preview" | "done";
 
@@ -30,54 +31,137 @@ export interface ApiResponse {
   results: ImportResult[];
 }
 
-// Simple CSV parser (no library needed)
-export function parseCsv(text: string): { headers: string[]; rows: CsvRow[] } {
-  const lines = text.split(/\r?\n/).filter((l) => l.trim().length > 0);
-  if (lines.length < 2) return { headers: [], rows: [] };
+export class CsvParseError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "CsvParseError";
+  }
+}
 
-  function parseLine(line: string): string[] {
-    const fields: string[] = [];
-    let current = "";
-    let inQuotes = false;
-    for (let i = 0; i < line.length; i++) {
-      const ch = line[i];
-      if (inQuotes) {
-        if (ch === '"') {
-          if (i + 1 < line.length && line[i + 1] === '"') {
-            current += '"';
-            i++; // skip escaped quote
-          } else {
-            inQuotes = false;
-          }
-        } else {
-          current += ch;
-        }
-      } else {
-        if (ch === '"') {
-          inQuotes = true;
-        } else if (ch === ",") {
-          fields.push(current.trim());
-          current = "";
-        } else {
-          current += ch;
-        }
-      }
-    }
-    fields.push(current.trim());
-    return fields;
+/**
+ * Parse RFC 4180-style CSV without splitting records on newlines inside quoted
+ * fields. Unquoted values retain the wizard's historic trim behaviour; quoted
+ * values are preserved verbatim (apart from escaped-quote decoding).
+ */
+export function parseCsv(text: string): { headers: string[]; rows: CsvRow[] } {
+  if (typeof text !== "string") throw new CsvParseError("تعذّر قراءة محتوى CSV");
+  if (text.length > MAX_CSV_FILE_BYTES) {
+    throw new CsvParseError("حجم ملف CSV يتجاوز الحد المسموح (5 ميغابايت)");
   }
 
-  const headers = parseLine(lines[0]);
+  const source = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
+  const records: string[][] = [];
+  let fields: string[] = [];
+  let field = "";
+  let quoted = false;
+  let inQuotes = false;
+  let quoteClosed = false;
+
+  const pushField = () => {
+    fields.push(quoted ? field : field.trim());
+    field = "";
+    quoted = false;
+    quoteClosed = false;
+  };
+
+  const pushRecord = () => {
+    pushField();
+    // Ignore physically blank lines, but never blank lines contained in quotes.
+    if (fields.length > 1 || fields.some((value) => value.length > 0)) {
+      records.push(fields);
+    }
+    fields = [];
+  };
+
+  for (let i = 0; i < source.length; i++) {
+    const ch = source[i];
+
+    if (inQuotes) {
+      if (ch === '"') {
+        if (source[i + 1] === '"') {
+          field += '"';
+          i++;
+        } else {
+          inQuotes = false;
+          quoteClosed = true;
+        }
+      } else {
+        field += ch;
+      }
+      continue;
+    }
+
+    if (quoteClosed) {
+      if (ch === ",") {
+        pushField();
+        continue;
+      }
+      if (ch === "\n" || ch === "\r") {
+        if (ch === "\r" && source[i + 1] === "\n") i++;
+        pushRecord();
+        continue;
+      }
+      // Permit whitespace between a closing quote and the delimiter.
+      if (ch === " " || ch === "\t") continue;
+      throw new CsvParseError("يوجد نص غير صالح بعد علامة الاقتباس");
+    }
+
+    if (ch === '"') {
+      if (field.trim().length > 0) {
+        throw new CsvParseError("علامة اقتباس غير صالحة في ملف CSV");
+      }
+      field = "";
+      quoted = true;
+      inQuotes = true;
+    } else if (ch === ",") {
+      pushField();
+    } else if (ch === "\n" || ch === "\r") {
+      if (ch === "\r" && source[i + 1] === "\n") i++;
+      pushRecord();
+    } else {
+      field += ch;
+    }
+  }
+
+  if (inQuotes) throw new CsvParseError("هناك علامة اقتباس غير مغلقة في ملف CSV");
+  if (field.length > 0 || fields.length > 0 || quoted || quoteClosed) pushRecord();
+
+  if (records.length === 0) return { headers: [], rows: [] };
+
+  const headers = records[0].map((header) => header.trim());
+  if (headers.length === 0 || headers.every((header) => !header)) {
+    return { headers: [], rows: [] };
+  }
+  if (headers.some((header) => !header)) {
+    throw new CsvParseError("لا يمكن أن تحتوي ترويسة CSV على عمود بلا اسم");
+  }
+
+  const seenHeaders = new Map<string, string>();
+  for (const header of headers) {
+    const normalized = header.toLowerCase();
+    if (seenHeaders.has(normalized)) {
+      throw new CsvParseError(`اسم العمود مكرر: ${header}`);
+    }
+    seenHeaders.set(normalized, header);
+  }
+
   const rows: CsvRow[] = [];
-  for (let i = 1; i < lines.length; i++) {
-    const vals = parseLine(lines[i]);
-    if (vals.length === 0 || vals.every((v) => !v)) continue;
+  for (const values of records.slice(1)) {
+    if (values.every((value) => !value)) continue;
+    if (values.length > headers.length) {
+      throw new CsvParseError("أحد السجلات يحتوي على أعمدة أكثر من الترويسة");
+    }
+    if (rows.length >= MAX_CSV_ROWS) {
+      throw new CsvParseError("الحد الأقصى 5000 سجل في المرة الواحدة");
+    }
+
     const row: CsvRow = {};
-    headers.forEach((h, idx) => {
-      row[h] = vals[idx] ?? "";
+    headers.forEach((header, index) => {
+      row[header] = values[index] ?? "";
     });
     rows.push(row);
   }
+
   return { headers, rows };
 }
 
@@ -120,32 +204,6 @@ export function guessMapping(headers: string[]): Record<string, string> {
       }
     }
   }
-  // Ensure title has a mapping if possible
-  if (!mapping.title && headers.length > 0) {
-    mapping.title = headers[0]; // first column = title
-  }
+  if (!mapping.title && headers.length > 0) mapping.title = headers[0];
   return mapping;
-}
-
-/**
- * Load all doc types in ONE batched query and build a case-insensitive
- * name → id map (Arabic + English names). Use this when resolving docType
- * names to docTypeId for many rows — it avoids one query per row (N+1).
- *
- * Server-only: pass the drizzle `db` instance from the caller (e.g. `@/db`).
- * The `db` parameter is type-only here so this module stays safe to import
- * from client components.
- */
-export async function loadDocTypeIdMap(
-  db: { select: typeof import("@/db").db["select"] },
-): Promise<Map<string, number>> {
-  const rows = await db
-    .select({ id: docTypes.id, name: docTypes.name, nameEn: docTypes.nameEn })
-    .from(docTypes);
-  const map = new Map<string, number>();
-  for (const r of rows) {
-    map.set(r.name.toLowerCase(), r.id);
-    if (r.nameEn) map.set(r.nameEn.toLowerCase(), r.id);
-  }
-  return map;
 }

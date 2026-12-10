@@ -2,7 +2,7 @@
 import { t } from "@/lib/i18n";
 import { useLang } from "@/components/lang-provider";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { CheckCircle2 } from "lucide-react";
 import { toast } from "sonner";
 import { UploadStep } from "@/components/import/csv-upload-step";
@@ -10,40 +10,81 @@ import { PreviewStep } from "@/components/import/csv-preview-step";
 import { DoneStep } from "@/components/import/csv-done-step";
 import type { Step, CsvRow, ApiResponse } from "@/lib/csv-import";
 
+function isApiResponse(value: unknown): value is ApiResponse {
+  if (!value || typeof value !== "object") return false;
+  const data = value as Record<string, unknown>;
+  return (
+    typeof data.total === "number" &&
+    typeof data.imported === "number" &&
+    typeof data.failed === "number" &&
+    Array.isArray(data.results) && data.results.every((item) =>
+      item && typeof item === "object" &&
+      typeof (item as Record<string, unknown>).row === "number" &&
+      typeof (item as Record<string, unknown>).success === "boolean"
+    )
+  );
+}
+
 export default function CsvImportPage() {
-  useLang(); // re-render on language toggle
+  const { lang } = useLang();
+  const importingRef = useRef(false);
   const [step, setStep] = useState<Step>("upload");
   const [headers, setHeaders] = useState<string[]>([]);
   const [rows, setRows] = useState<CsvRow[]>([]);
   const [importing, setImporting] = useState(false);
+  const [importError, setImportError] = useState<string | null>(null);
   const [result, setResult] = useState<ApiResponse | null>(null);
 
   const handleParsed = (h: string[], r: CsvRow[]) => {
     setHeaders(h);
     setRows(r);
+    setImportError(null);
+    setResult(null);
     setStep("preview");
   };
 
   const handleImport = async (mapping: Record<string, string>) => {
+    if (importingRef.current) return;
+    const question = lang === "en"
+      ? `Create ${rows.length} documents from this CSV? This bulk import cannot be undone from this screen.`
+      : `سيتم إنشاء ${rows.length} مستنداً من ملف CSV. لا يمكن التراجع عن الاستيراد الجماعي من هذه الشاشة. هل تريد المتابعة؟`;
+    if (!window.confirm(question)) return;
+
+    importingRef.current = true;
     setImporting(true);
+    setImportError(null);
     try {
-      const res = await fetch("/api/documents/import-csv", {
+      const response = await fetch("/api/documents/import-csv", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ rows, mapping }),
       });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({ error: "فشل الاتصال" }));
-        toast.error(t(err.error || "خطأ في الاستيراد"));
-        return;
+      const data: unknown = await response.json().catch(() => null);
+      if (!response.ok) {
+        const message = data && typeof data === "object" && "error" in data && typeof data.error === "string"
+          ? data.error
+          : "فشل الاتصال";
+        throw new Error(message);
       }
-      const data: ApiResponse = await res.json();
+      if (!isApiResponse(data)) throw new Error("استجابة الخادم غير صالحة");
       setResult(data);
       setStep("done");
       toast.success(t("تم استيراد {n} مستند", { n: data.imported }));
-    } catch (e) {
-      toast.error(t("حدث خطأ في الاتصال بالخادم"));
+    } catch (error) {
+      const rawMessage = error instanceof Error ? error.message : "";
+      const translated = rawMessage ? t(rawMessage) : "";
+      const isArabic = /[\u0600-\u06ff]/.test(rawMessage);
+      const message = lang === "en"
+        ? isArabic && translated === rawMessage
+          ? "The import could not be completed. Please try again."
+          : translated || "The import could not be completed. Please try again."
+        : isArabic
+          ? translated
+          : "حدث خطأ في الاتصال بالخادم";
+      setImportError(message);
+      toast.error(message);
     } finally {
+      importingRef.current = false;
       setImporting(false);
     }
   };
@@ -53,6 +94,8 @@ export default function CsvImportPage() {
     setHeaders([]);
     setRows([]);
     setResult(null);
+    setImportError(null);
+    importingRef.current = false;
     setImporting(false);
   };
 
@@ -109,9 +152,13 @@ export default function CsvImportPage() {
         <PreviewStep
           headers={headers}
           rows={rows}
-          onBack={() => setStep("upload")}
+          onBack={() => {
+            setImportError(null);
+            setStep("upload");
+          }}
           onImport={handleImport}
           importing={importing}
+          error={importError}
         />
       )}
       {step === "done" && result && (
