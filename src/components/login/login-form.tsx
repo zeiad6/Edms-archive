@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useEffect, useRef, useState } from "react";
+import { useActionState, useEffect, useState } from "react";
 import {
   AlertCircle,
   CheckCircle2,
@@ -30,6 +30,7 @@ const initialState = {
   error: undefined as string | undefined,
   mustChange: false,
   success: undefined as string | undefined,
+  passwordChanged: false,
 };
 
 /** Shared field styling: h-11 inputs with icon padding and a refined focus ring. */
@@ -144,11 +145,9 @@ function cn(...parts: (string | false | undefined)[]) {
  * `loginUser`. On success a confirmation is shown with a button that returns
  * to the login step so the user can sign in with the new password.
  *
- * Remembered credentials: the opt-in checkbox stores the username and password
- * through `@/lib/credential-store`, which uses the OS keychain in the packaged
- * app and AES-GCM in the browser. The record is only written when the user
- * signs in successfully, and unchecking the box on submit destroys it — so
- * "remember me" can never outlive the choice that made it.
+ * Remembered identity: the opt-in checkbox stores only the non-secret
+ * username. Password retrieval and storage were removed from the renderer;
+ * any legacy password record is deleted on mount and on submit.
  */
 export function LoginForm() {
   useLang(); // re-render when the language toggles
@@ -165,8 +164,8 @@ export function LoginForm() {
   const [confirmPassword, setConfirmPassword] = useState("");
   const [remember, setRemember] = useState(false);
   const [hydrated, setHydrated] = useState(false);
-  /** Captured on submit so the effect can persist exactly what was submitted. */
-  const submitted = useRef<{ username: string; password: string; remember: boolean } | null>(null);
+  // Only the non-secret username is remembered. Legacy password records are
+  // deleted during migration and are never read by the renderer.
 
   // Restore a saved record once, on mount. Async because the keychain (Electron
   // IPC) is async; the effect must not re-run per keystroke or it would fight
@@ -175,14 +174,13 @@ export function LoginForm() {
     let cancelled = false;
     (async () => {
       try {
-        const [u, p] = await Promise.all([
-          readSecret(REMEMBER_KEYS.username),
-          readSecret(REMEMBER_KEYS.password),
-        ]);
+        const u = await readSecret(REMEMBER_KEYS.username);
         if (cancelled) return;
-        if (u) setUsername(u);
-        if (p) setPassword(p);
-        if (u && p) setRemember(true);
+        if (u) {
+          setUsername(u);
+          setRemember(true);
+        }
+        void clearSecret(REMEMBER_KEYS.password).catch(() => {});
       } catch {
         /* unreadable record — start from a clean form */
       } finally {
@@ -197,37 +195,19 @@ export function LoginForm() {
   // Drive the visible step from the action result (transitions only — the
   // success button resets `stage` locally without touching the action state).
   useEffect(() => {
-    if (state.success) setStage("success");
+    if (state.passwordChanged) {
+      setStage("login");
+      setPassword("");
+      setNewPassword("");
+      setConfirmPassword("");
+    } else if (state.success) setStage("success");
     else if (state.mustChange) setStage("change");
   }, [state]);
 
-  // Persist or destroy the remembered record. A `mustChange` result is NOT a
-  // successful sign-in (no session was issued), so it must not save anything.
-  useEffect(() => {
-    if (!state || (!state.success && !state.error)) return;
-    const s = submitted.current;
-    submitted.current = null;
-    if (!s) return;
-
-    if (state.success) {
-      if (s.remember) {
-        void Promise.all([
-          storeSecret(REMEMBER_KEYS.username, s.username),
-          storeSecret(REMEMBER_KEYS.password, s.password),
-        ]);
-      } else {
-        void clearSecret(REMEMBER_KEYS.username);
-        void clearSecret(REMEMBER_KEYS.password);
-      }
-    } else if (state.mustChange) {
-      // The password is about to change; the saved copy is stale by definition.
-      void clearSecret(REMEMBER_KEYS.password);
-      setRemember(false);
-    }
-  }, [state]);
-
   const capture = () => {
-    submitted.current = { username, password, remember };
+    if (remember) void storeSecret(REMEMBER_KEYS.username, username).catch(() => {});
+    else void clearSecret(REMEMBER_KEYS.username).catch(() => {});
+    void clearSecret(REMEMBER_KEYS.password).catch(() => {});
   };
 
   if (stage === "success") {
@@ -344,7 +324,7 @@ export function LoginForm() {
             autoComplete="username"
             autoCapitalize="none"
             dir="ltr"
-            placeholder="admin"
+            placeholder="username"
             value={username}
             onChange={(e) => setUsername(e.target.value)}
             className={inputClass}
@@ -377,7 +357,7 @@ export function LoginForm() {
           <span className="min-w-0 flex-1">
             <span className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
               <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-primary" />
-              {t("حفظ بيانات الدخول على هذا الجهاز")}
+              {t("حفظ اسم المستخدم على هذا الجهاز")}
             </span>
             <span className="mt-0.5 block text-[11px] leading-relaxed text-muted-foreground">
               {storageTierLabel(t)}

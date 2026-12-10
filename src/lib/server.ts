@@ -1,11 +1,13 @@
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
+import { redirect } from "next/navigation";
 import path from "path";
 import fs from "fs/promises";
 import crypto from "crypto";
 import { db } from "@/db";
-import { users, auditLogs, approvalRequests, notifications, documents } from "@/db/schema";
-import { eq, inArray, sql } from "drizzle-orm";
-import { SESSION_COOKIE, verifySession } from "@/lib/session";
+import { auditLogs, approvalRequests, notifications, documents } from "@/db/schema";
+import { inArray, sql } from "drizzle-orm";
+import { API_CONTEXT_HEADER, LOGIN_CONTEXT_HEADER, SESSION_COOKIE, verifySession } from "@/lib/session";
+import { resolveServerSession, type AuthSessionContext } from "@/lib/session-store";
 import type { User, Document } from "@/db/schema";
 
 // ---------------------------------------------------------------------------
@@ -79,39 +81,40 @@ export async function writeKey(key: string, data: Buffer): Promise<void> {
 }
 
 // ---------------------------------------------------------------------------
-// Session (lightweight, demo): the active operator is chosen via a cookie.
-// In production this is replaced by ASP.NET Core identity / JWT.
+// Server-side sessions and role-based access control.
 // ---------------------------------------------------------------------------
 
 /**
- * Get the current authenticated user from the session cookie.
+ * Resolve the effective user and real actor for the current request.
  *
- * Reads the `edms_uid` cookie, verifies its HMAC signature
- * ({@link verifySession}), parses the user ID, and fetches the user record
- * from the database. Returns `null` if the cookie is missing, unsigned or
- * tampered, invalid, or the user does not exist.
- *
- * @returns The authenticated user, or null if not logged in.
+ * The proxy checks only the cookie HMAC. This function performs the mandatory
+ * database checks as well, so revoked/expired sessions and inactive accounts
+ * cannot render protected children. A bad signed session on a protected page
+ * redirects before the page query runs. The proxy overwrites the internal
+ * login marker on every request, allowing `/login` to clear that stale state
+ * without creating a redirect loop.
  */
-export async function getCurrentUser(): Promise<User | null> {
-  try {
-    const store = await cookies();
-    const raw = store.get(SESSION_COOKIE)?.value;
-    if (!raw) return null; // لا يوجد كوكي = غير مسجل دخول
-    const uid = verifySession(raw);
-    if (!uid) return null; // كوكي مزوّر أو غير موقّع = غير مسجل دخول
-    const id = Number.parseInt(uid, 10);
-    if (!Number.isFinite(id) || id < 1) return null;
-    const rows = await db.select().from(users).where(eq(users.id, id)).limit(1);
-    const u = rows[0];
-    // Disabled accounts must not keep a valid session.
-    if (!u || !u.active) return null;
-    return u;
-  } catch (e) {
-    // cookie missing or DB unreachable — treat as unauthenticated
-    console.error("[getCurrentUser] error:", e);
+export async function getCurrentAuthContext(): Promise<AuthSessionContext | null> {
+  const store = await cookies();
+  const raw = store.get(SESSION_COOKIE)?.value;
+  if (!raw) return null;
+
+  const verified = verifySession(raw);
+  // Malformed and legacy UID cookies are rejected by the proxy. Returning null
+  // here also keeps direct action/API calls unauthenticated.
+  if (!verified) return null;
+  const auth = await resolveServerSession(verified);
+  if (auth) return auth;
+
+  const requestHeaders = await headers();
+  if (requestHeaders.get(LOGIN_CONTEXT_HEADER) === "1" || requestHeaders.get(API_CONTEXT_HEADER) === "1") {
     return null;
   }
+  redirect("/login");
+}
+
+export async function getCurrentUser(): Promise<User | null> {
+  return (await getCurrentAuthContext())?.user ?? null;
 }
 
 // ---------------------------------------------------------------------------

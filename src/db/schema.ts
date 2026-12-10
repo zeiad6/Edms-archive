@@ -39,11 +39,11 @@ export const users = sqliteTable(
     // remains for internal/internal contact use only — never for login.
     username: text("username").notNull().unique(),
     email: text("email").notNull().unique(),
-    // scrypt hash (`scrypt$N$r$p$salt$hash`) — NULL for users that predate
-    // password auth; they can still be switched to via the demo picker.
+    // scrypt hash (`scrypt$N$r$p$salt$hash`) — legacy NULL values receive a
+    // unique owner-only bootstrap credential during the security migration.
     passwordHash: text("password_hash"),
-    // When 1, the user must set a personal password on next login (e.g. after
-    // a default-password backfill). Cleared once `changePassword` runs.
+    // When 1, the user must replace a bootstrap/admin-issued temporary password
+    // before receiving a session. Cleared by the credential-verified change flow.
     mustChangePassword: integer("must_change_password").notNull().default(0),
     jobTitle: text("job_title"),
     role: text("role", { enum: ["admin", "manager", "staff"] }).notNull().default("staff"),
@@ -53,6 +53,28 @@ export const users = sqliteTable(
     createdAt: text("created_at").notNull().default(sql`(CURRENT_TIMESTAMP)`),
   },
   (t) => [index("users_dept_idx").on(t.departmentId)]
+);
+
+/**
+ * Server-side authentication sessions. `userId` is the effective identity and
+ * `actorId` is the real authenticated administrator during impersonation.
+ * Cookies carry only the random session id and expiry, never either user id.
+ */
+export const sessions = sqliteTable(
+  "sessions",
+  {
+    id: text("id").primaryKey(),
+    userId: integer("user_id").notNull().references(() => users.id),
+    actorId: integer("actor_id").notNull().references(() => users.id),
+    createdAt: text("created_at").notNull().default(sql`(CURRENT_TIMESTAMP)`),
+    expiresAt: text("expires_at").notNull(),
+    revokedAt: text("revoked_at"),
+  },
+  (t) => [
+    index("sessions_user_idx").on(t.userId),
+    index("sessions_actor_idx").on(t.actorId),
+    index("sessions_expires_idx").on(t.expiresAt),
+  ],
 );
 
 /**
@@ -233,6 +255,7 @@ export const auditLogs = sqliteTable(
 
 export type Department = typeof departments.$inferSelect;
 export type User = typeof users.$inferSelect;
+export type Session = typeof sessions.$inferSelect;
 export type Folder = typeof folders.$inferSelect;
 export type Tag = typeof tags.$inferSelect;
 export type Document = typeof documents.$inferSelect;

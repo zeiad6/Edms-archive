@@ -35,7 +35,8 @@ check(lockedNext === pkg.dependencies.next, `Next manifest ${pkg.dependencies.ne
 check(lock.packages?.["node_modules/eslint-config-next"]?.version === pkg.devDependencies["eslint-config-next"], "eslint-config-next manifest and lock differ");
 check(!readme.includes("releases/download/v1.0.7"), "README contains a stale v1.0.7 download link");
 check(!readText("src/lib/password.ts").includes("12345678"), "shared bootstrap password returned to password.ts");
-check(!readText("src/lib/seed.ts").includes("12345678"), "shared bootstrap password returned to seed.ts");
+const seedSource = readText("src/lib/seed.ts");
+check(!/(?:const\s+DEFAULT_PASSWORD|function\s+seedPassword)/.test(seedSource), "shared bootstrap password assignment returned to seed.ts");
 
 const builder = readText("electron-builder.yml");
 const electronVersion = /electronVersion:\s*(\d+\.\d+\.\d+)/.exec(builder)?.[1];

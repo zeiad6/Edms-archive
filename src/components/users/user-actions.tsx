@@ -25,10 +25,12 @@ export function UserActions({
   user,
   departments: depts,
   currentUserId,
+  canManage = true,
 }: {
   user: UserRow;
   departments: { id: number; name: string }[];
   currentUserId?: number;
+  canManage?: boolean;
 }) {
   useLang(); // re-render on language toggle
   const [editOpen, setEditOpen] = useState(false);
@@ -41,7 +43,11 @@ export function UserActions({
     setSaving(true);
     try {
       const fd = new FormData(e.currentTarget);
-      await updateUser(fd);
+      const result = await updateUser(fd);
+      if (!result.ok) {
+        toast.error(t(result.error));
+        return;
+      }
       toast.success(t("تم تحديث بيانات المستخدم"));
       setEditOpen(false);
     } catch (err) {
@@ -56,15 +62,21 @@ export function UserActions({
     try {
       const fd = new FormData();
       fd.set("id", String(user.id));
-      await deleteUser(fd);
-      toast.success(t("تم حذف المستخدم"));
+      const result = await deleteUser(fd);
+      if (!result.ok) {
+        toast.error(t(result.error));
+        return;
+      }
+      toast.success(t("تم تعطيل المستخدم"));
       setDeleteOpen(false);
     } catch {
-      toast.error(t("فشل حذف المستخدم"));
+      toast.error(t("فشل تعطيل المستخدم"));
     } finally {
       setSaving(false);
     }
   }
+
+  if (!canManage) return null;
 
   return (
     <div className="flex items-center gap-1" dir="ltr">
@@ -116,7 +128,7 @@ export function UserActions({
               </select>
             </div>
             <label className="flex items-center gap-2 ps-1 text-xs text-muted-foreground">
-              <input type="checkbox" name="active" defaultChecked className="h-4 w-4 rounded border-border bg-muted text-primary" />{t("حساب نشط")}</label>
+              <input type="checkbox" name="active" defaultChecked={user.active === 1} className="h-4 w-4 rounded border-border bg-muted text-primary" />{t("حساب نشط")}</label>
             <DialogFooter>
               <DialogClose asChild>
                 <Button type="button" variant="outline">{t("إلغاء")}</Button>
@@ -131,7 +143,7 @@ export function UserActions({
         <DialogTrigger asChild>
           <button
             className="inline-flex h-8 w-8 items-center justify-center rounded-xl p-1.5 text-muted-foreground shadow-soft transition hover:bg-rose-500/10 hover:text-rose-500 hover:shadow-card disabled:opacity-30 disabled:shadow-none"
-            title={t("حذف")}
+            title={t("تعطيل")}
             disabled={isSelf}
           >
             <Trash2 className="h-3.5 w-3.5" />
@@ -139,11 +151,11 @@ export function UserActions({
         </DialogTrigger>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>{t("حذف المستخدم")}</DialogTitle>
+            <DialogTitle>{t("تعطيل المستخدم")}</DialogTitle>
             <DialogDescription>
               {isSelf
-                ? t("لا يمكنك حذف نفسك.")
-                : t("هل أنت متأكد من حذف “{n}”؟ ستنقل مستنداته إلى حسابك الحالي.", { n: user.name })}
+                ? t("لا يمكنك تعطيل حسابك الحالي.")
+                : t("هل أنت متأكد من تعطيل “{n}”؟ ستبقى مستنداته وسجلاته التاريخية محفوظة.", { n: user.name })}
             </DialogDescription>
           </DialogHeader>
           {!isSelf && (
@@ -152,7 +164,7 @@ export function UserActions({
                 <Button type="button" variant="outline">{t("إلغاء")}</Button>
               </DialogClose>
               <Button type="button" variant="destructive" disabled={saving} onClick={handleDelete}>
-                {saving ? t("جاري الحذف...") : t("حذف")}
+                {saving ? t("جاري التعطيل...") : t("تعطيل")}
               </Button>
             </DialogFooter>
           )}
