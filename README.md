@@ -1,342 +1,233 @@
 <div align="center">
 
-<img src="./public/icon.svg" width="128" alt="شعار نظام الأرشفة الإلكترونية — أرشيف / EDMS Archive Logo">
+<img src="./public/icon.svg" width="112" alt="شعار أرشيف — EDMS Archive logo">
 
-# أرشيف — نظام الأرشفة الإلكترونية EDMS
-# Archive — Electronic Document Management System (EDMS)
+# أرشيف — نظام الأرشفة الإلكترونية
+# EDMS Archive — Electronic Document Management System
 
-## 📌 مقدمة المشروع
+**منصة مؤسسية لإدارة المستندات والموافقات والمسح الضوئي، بالعربية والإنجليزية، على الويب وسطح المكتب.**
 
-**منصة أرشفة مؤسسية آمنة بواجهة عربية كاملة (RTL) مع دعم كامل للغة الإنجليزية (LTR)**
-— من الماسح الضوئي إلى الإيداع الموثّق، تعمل على الويب وتُغلَّف كتطبيق سطح مكتب
-للوصول إلى عتاد المسح المحلي.
+**An institutional document, approval, and scanning platform with Arabic RTL and English LTR interfaces, available on the web and Windows desktop.**
 
-## 📌 Project Introduction
+[⬇️ أحدث إصدار مستقر / Latest stable release](https://github.com/zeiad6/Edms-archive/releases/latest) · [التوثيق / Documentation](./docs/ARCHITECTURE.md) · [الأمان / Security](./SECURITY.md) · [المساهمة / Contributing](./CONTRIBUTING.md)
 
-**A secure institutional archiving platform with a full Arabic interface (RTL) and full English support (LTR)**
-— from scanner to verified deposit, runs on the web and wraps as a desktop app
-for local scan hardware access.
-
-## 🌍 واجهة ثنائية اللغة
-
-> زر `EN / ع` في الشريط العلوي (وشاشة الدخول) يبدّل فورياً بين العربية (RTL) والإنجليزية (LTR).
-
-## 🌍 Bilingual UI
-
-> Use the `EN / ع` button in the header (and login screen) to instantly switch between Arabic (RTL) and English (LTR).
-
-## ⬇️ تحميل البرنامج — ويندوز 64-بت
-
-<a href="https://github.com/zeiad6/Edms-archive/releases/latest">
-<img src="https://img.shields.io/badge/%D8%AA%D8%AD%D9%85%D9%8A%D9%84_%D8%A7%D9%84%D9%85%D8%AB%D8%A8%D8%AA-Windows_Setup-0078D4?style=for-the-badge&logo=windows" alt="تحميل مثبت ويندوز" />
-</a>
-
-**[⬇️ تحميل أحدث مثبّت لنظام ويندوز 64-بت](https://github.com/zeiad6/Edms-archive/releases/latest)**
-
-> 🔄 **لديك إصدار قديم؟** شغّل المثبّت الجديد مباشرة — يُحدِّث البرنامج في مكانه
-> ويحتفظ بقاعدة البيانات والمستندات كما هي.
-
-· [📦 كل الإصدارات](https://github.com/zeiad6/Edms-archive/releases/latest) · [🌐 الموقع](https://zeidexlink.zeidexsoft.com/zeidex) · [❤️ تبرّع لدعم المشروع](https://github.com/zeiad6/Edms-archive#readme)
-
-> ⚠️ الحزمة **لنظام ويندوز 64-بت فقط**. عند أول تشغيل قد تظهر شاشة SmartScreen
-> لأن البناء غير موقّع — اختر «المزيد من المعلومات» ثم «تشغيل على أي حال».
-
-## ⬇️ Download — Windows 64-bit (x64)
-
-**[⬇️ Download the latest Windows x64 installer](https://github.com/zeiad6/Edms-archive/releases/latest)**
-
-> 🔄 **On an older version?** Just run the new installer — it upgrades in place and keeps
-> your database and documents untouched.
-
-· [📦 All releases](https://github.com/zeiad6/Edms-archive/releases/latest) · [🌐 Website](https://zeidexlink.zeidexsoft.com/zeidex)
-
-> ⚠️ **Windows 64-bit only**. On first run SmartScreen may appear
-> because the build is unsigned — choose “More info” then “Run anyway”.
-
-<img src="./public/screenshot-dashboard.png" width="800" alt="لوحة معلومات نظام الأرشفة الإلكترونية / EDMS Dashboard Screenshot">
-
-![Next.js](https://img.shields.io/badge/Next.js-16-black?logo=next.js)
-![Electron](https://img.shields.io/badge/Electron-Desktop-47848F?logo=electron)
-![SQLite](https://img.shields.io/badge/SQLite-libsql-003B57?logo=sqlite)
-![RTL](https://img.shields.io/badge/UI-Arabic_RTL-4f46e5)
-![EN](https://img.shields.io/badge/Language-Arabic_%2B_English-22c55e)
-![Tests](https://img.shields.io/badge/tests-vitest-6E9F18?logo=vitest)
-![Windows](https://img.shields.io/badge/Windows-x64_Setup-0078D4?logo=windows)
-
-[⬇️ التحميل](#️-تحميل-البرنامج--ويندوز-64-بت-windows-x64) · [التشغيل السريع](#-التشغيل) ·
-[الميزات](#-الميزات) · [نافذة المسح](#-نافذة-المسح-من-الطابعة) ·
-[سطح المكتب](#-تطبيق-سطح-المكتب) · [الأمان](#-الأمان) · [الاختبارات](#-الاختبارات)
+![CI](https://github.com/zeiad6/Edms-archive/actions/workflows/ci.yml/badge.svg)
+![Security](https://github.com/zeiad6/Edms-archive/actions/workflows/security.yml/badge.svg)
+![Windows Desktop](https://github.com/zeiad6/Edms-archive/actions/workflows/desktop-windows.yml/badge.svg)
+![License](https://img.shields.io/badge/license-Apache--2.0-blue)
 
 </div>
 
----
+## المقدمة | Introduction
 
-## ✨ الميزات
+أرشيف يجمع إدارة المستندات وإصداراتها والبحث والمعاينة والموافقات والأقسام والصلاحيات والنسخ الاحتياطي في تطبيق واحد. يعمل كخادم Next.js مع SQLite/libSQL وDrizzle، ويتضمن غلاف Electron يشغّل الخادم محلياً على ويندوز دون تثبيت Node.js على جهاز المستخدم.
 
-| المجال | ما يقدمه النظام |
-| --- | --- |
-| 📊 **لوحة معلومات** | إحصاءات حية، توزيع الحالات والأقسام، أحدث المستندات، وموجز النشاط |
-| 📄 **المستندات** | تصفح وبحث شامل (العنوان، الوصف، الرقم، **نص OCR**) مع فلاتر الحالة/القسم/النوع/المجلد |
-| 👁️ **عارض آمن** | معاينة `inline` للصور و PDF و TXT/CSV دون حفظ محلي (`Cache-Control: no-store`) |
-| 🖨️ **المسح من الطابعة** | نافذة مسح فردي/متعدد: قائمة الأجهزة، اللون، الدقة، ترتيب ومعاينة قبل الإيداع |
-| 📷 **مسح الكاميرا** | التقاط مباشر + كشف باركود تلقائي (ZXing) يعبئ الرقم المرجعي |
-| ✅ **الموافقات** | طلب / اعتماد / رفض مع إشعارات داخل التطبيق وسجل تدقيق |
-| 💾 **النسخ الاحتياطي** | أرشيف ZIP مجزأ (`database`/`storage`/`scripts`/`config`) — للمدراء فقط |
-| 👥 **الإدارة** | الأقسام، المستخدمون، المجلدات، الأنواع، الوسوم، وسجل النشاط الكامل |
+EDMS Archive combines documents, versions, search, preview, approvals, departments, permissions, and backup in one application. It runs as a Next.js server with SQLite/libSQL and Drizzle, and includes an Electron wrapper that starts the server locally on Windows without requiring a system Node.js installation.
 
-> **النظام يُهيّئ نفسه تلقائياً**: عند أول تشغيل تُنشأ الجداول والبيانات التجريبية دون أي خطوة يدوية.
+يراعي التطوير الحالي سلامة البيانات أولاً: ترحيلات معاملات، لقطات موثقة، استعادة مجدولة، جلسات قابلة للإلغاء، واختبارات سحابية قابلة للتتبع. لا يتم الاعتماد على ادعاءات الملفات القديمة أو تشغيل سير العمل كدليل نجاح.
 
-## ✨ Features
+Current engineering prioritizes data integrity: transactional migrations, verified snapshots, staged restores, revocable sessions, and traceable cloud verification. Legacy claims and started workflows are not treated as proof of success.
 
-| Area | What the system provides |
-| --- | --- |
-| 📊 **Dashboard** | Live stats, status and department distribution, latest documents, activity summary |
-| 📄 **Documents** | Full browse and search (title, description, number, **OCR text**) with status/department/type/folder filters |
-| 👁️ **Secure viewer** | `inline` preview for images, PDF and TXT/CSV without local save (`Cache-Control: no-store`) |
-| 🖨️ **Printer scanning** | Single/multi scan window: device list, color, DPI, ordering and preview before deposit |
-| 📷 **Camera scan** | Live capture + automatic barcode detection (ZXing) filling the reference number |
-| ✅ **Approvals** | Request / approve / reject with in-app notifications and audit log |
-| 💾 **Backup** | Split ZIP archive (`database`/`storage`/`scripts`/`config`) — managers only |
-| 👥 **Administration** | Departments, users, folders, types, tags, and full activity log |
+## الميزات | Features
 
-> **Self-initializing system**: on first run tables and demo data are created automatically with no manual step.
+| المجال / Area | ما يقدمه النظام / Implemented behavior |
+|---|---|
+| المستندات / Documents | رفع وتحقق من الملفات، بيانات وصفية، بحث وتصفية وترقيم، معاينة وتنزيل وتدفق نطاقات، إصدارات، سرية وأقسام، حذف مؤقت ونهائي مع سجل تدقيق. / Validated upload, metadata, search/filter/pagination, preview/download/range streaming, versions, confidentiality/departments, trash and audited deletion. |
+| البحث / Search | فهرس FTS5 دائم متزامن مع المستندات، مع مراعاة القسم والسرية والحذف. / Persistent FTS5 synchronized with documents and constrained by department, confidentiality, and deletion policy. |
+| المسح والكاميرا / Scanning | أجهزة WIA على ويندوز، صفحات متعددة، ترتيب ومعاينة، كاميرا وباركود، واختبارات مستقلة عن العتاد. / Windows WIA devices, multi-page ordering/preview, camera and barcode, plus hardware-independent fixtures. |
+| OCR | التعرف على العربية والإنجليزية عبر Tesseract، معالجة مهام قابلة للاستئناف وربط النص بالمحتوى الحالي. / Arabic/English Tesseract with resumable jobs bound to the current content. |
+| الموافقات / Approvals | إرسال واعتماد ورفض مع معاملات ذرية وإشعارات وسجل تدقيق. / Transactional submit/approve/reject with notifications and audit history. |
+| الإدارة / Administration | المستخدمون والأقسام والمجلدات والأنواع والوسوم والقوالب والتقارير والإشعارات. / Users, departments, folders, types, tags, templates, reports, and notifications. |
+| النسخ والاستعادة / Backup & restore | لقطة SQLite موثقة، أرشيف ZIP، تحقق مستقل، تجهيز غير مدمّر، ودفتر استعادة واسترجاع عند الانقطاع. / Verified SQLite snapshots, ZIP archives, isolated validation, non-destructive staging, and a crash recovery journal. |
+| واجهة ثنائية / Bilingual UI | تبديل العربية RTL والإنجليزية LTR، حالات تحميل/خطأ/فراغ، دعم لوحة المفاتيح وتباين محسّن. / Arabic RTL and English LTR, loading/error/empty states, keyboard support, and improved contrast. |
 
----
+لا يتم توليد مستندات أو حسابات تجريبية في التثبيت الإنتاجي الجديد. يُنشأ قسم أساسي ومدير واحد فقط، مع بيانات اعتماد أولية فريدة.
 
-## 🖨️ نافذة المسح من الطابعة
+A fresh production installation creates only one essential department and one administrator with unique bootstrap credentials—not demo users or documents.
 
-زر واحد **«مسح من الطابعة»** يفتح نافذة فرع المسح — فردي أو متعدد — ثم تُضاف الصفحات إلى
-الواجهة الرئيسية، **ومن هناك فقط يتم الإيداع** في المستندات:
+## لقطات الشاشة | Screenshots
 
-```
-الطابعة (WIA) → نافذة المسح → الواجهة الرئيسية → الإيداع في الأرشيف
-```
+![لوحة معلومات أرشيف في الإصدار 1.1.0](./public/screenshot-dashboard.png)
 
-- **الأجهزة المتصلة**: سرد تلقائي للماسحات والطابعات متعددة الوظائف (USB/شبكة) مع تحديث.
-- **خيارات المسح**: اللون (ألوان / رمادي / أسود وأبيض) والدقة (75 → 600 DPI).
-- **المعرض بالترتيب**: كل مسح يُلحق بالترتيب، مع سحب وإفلات وأزرار تحريك.
-- **تكبير وحذف**: ضغطة مزدوجة للتكبير، وحذف أي صورة بتأكيد مزدوج.
-- **الإيداع الذكي**: صفحة واحدة تُحفظ كصورة، وعدة صفحات تُدمج تلقائياً في **ملف PDF واحد**
-  يُبنى محلياً دون أي مكتبة خارجية أو اتصال بالإنترنت.
-- **محاكاة المسح**: تعمل دائماً — تستخدم العتاد إن وُجد، وإلا تولّد صفحة عينة محلية.
+الصورة أعلاه توثيق مرئي للإصدار 1.1.0. لقطات البناء الحالي تُنتج أثناء اختبارات Playwright السحابية ولا تُستبدل بصور مصطنعة. روابط الأدلة الحالية:
 
-## 🖨️ Printer Scan Window
+The image above is the v1.1.0 product screenshot. Current-build screenshots are produced by hosted Playwright tests and are never fabricated:
 
-One **“Scan from printer”** button opens the scan branch window — single or multi — then pages are added to
-the main interface, **and only from there are they deposited** into documents:
+- [Draft PR #2 — current checks](https://github.com/zeiad6/Edms-archive/pull/2/checks)
+- `browser-e2e-evidence` artifact: fresh admin dashboard, document preview, Arabic RTL and English LTR screenshots.
 
-```
-Printer (WIA) → Scan window → Main interface → Archive deposit
-```
+## البنية التقنية | Technology stack
 
-- **Connected devices**: automatic listing of scanners and MFPs (USB/network) with refresh.
-- **Scan options**: color (color / gray / black & white) and resolution (75 → 600 DPI).
-- **Ordered gallery**: each scan appended in order, with drag-and-drop and move buttons.
-- **Zoom and delete**: double-click to zoom, delete any image with double confirmation.
-- **Smart deposit**: single page saved as image, multiple pages auto-merged into **one PDF file**
-  built locally with no external library or internet connection.
-- **Scan simulation**: always works — uses hardware if present, otherwise generates a local sample page.
+| الطبقة / Layer | التقنية / Technology |
+|---|---|
+| الواجهة والخادم / Frontend & server | Next.js 16.5.1, React 19.2.6, TypeScript, Tailwind CSS 4 |
+| البيانات / Data | SQLite / libSQL, Drizzle ORM, schema v5 |
+| سطح المكتب / Desktop | Electron 43.9.2, electron-builder, NSIS Windows x64 |
+| الملفات / Files | Local versioned storage and thumbnail generation with Sharp |
+| OCR / scanning | Tesseract Arabic/English, PDF.js, WIA PowerShell, ZXing |
+| الاختبارات / Testing | Vitest, Testing Library, Playwright, axe-core, GitHub Actions |
+| التسليم / Delivery | CodeQL, dependency review, secret scanning, CycloneDX SBOM, SHA-256, build provenance |
 
----
+مخطط النظام / System context:
 
-## 🖥️ تطبيق سطح المكتب
-
-يُغلَّف النظام عبر **Electron** (خادم Next.js مدمج + SQLite محلي + سكربت WIA):
-
-- شريط عنوان مخصص (RTL، بدون إطار ويندوز) مع أزرار تصغير/تكبير/إغلاق.
-- **إغلاق النافذة = تسجيل خروج**: يُمسح كوكي الجلسة عند الإغلاق، فتفتح النسخة التالية
-  دائماً على شاشة تسجيل الدخول.
-- مفتاح `AUTH_SECRET` فريد لكل تثبيت (يُولَّد عند أول إقلاع بتقييد `0600`).
-- **كشف التحديثات تلقائياً**: عند نشر إصدار جديد على GitHub يظهر إشعار داخل التطبيق
-  مع زر «الانتقال إلى التحميل» الذي يفتح صفحة التنزيل (بلا تثبيت صامت).
-
-## 🖥️ Desktop App
-
-The system is wrapped via **Electron** (embedded Next.js server + local SQLite + WIA script):
-
-- Custom title bar (RTL, frameless) with minimize/maximize/close buttons.
-- **Closing the window = logout**: session cookie is cleared on close, so the next launch
-  always opens on the login screen.
-- Unique `AUTH_SECRET` per installation (generated on first boot with `0600` restriction).
-- **Automatic update check**: when a new release is published on GitHub an in-app notice appears
-  with a “Go to download” button opening the download page (no silent install).
-
----
-
-## 🧱 المعمارية
-
-| الطبقة | التقنية |
-| --- | --- |
-| الواجهة والخادم | **Next.js 16** (App Router) + React 19 + Tailwind CSS 4 |
-| قاعدة البيانات | **SQLite** عبر **libsql** + **Drizzle ORM** (`data/edms.db`) |
-| كلمات المرور | **scrypt** (`node:crypto`) بصيغة `scrypt$N$r$p$salt$hash` |
-| الجلسات | كوكي `edms_uid` موقّع **HMAC-SHA256** بمفتاح `AUTH_SECRET` |
-| التخزين | ملفات على القرص (`storage/`) تُخدَم عبر مسار بث آمن يتحقق من الصلاحيات |
-| OCR | **Tesseract** (عربي/إنجليزي) + استخراج نص PDF محلياً |
-| الصلاحيات | RBAC (مدير / مشرف / موظف) + عزل المستندات السرية حسب القسم |
-| التدقيق | جدول `audit_logs` يسجل كل عملية (عرض/تنزيل/رفع/تعديل/حذف/بحث/دخول) |
-
-## 🧱 Architecture
-
-| Layer | Technology |
-| --- | --- |
-| Frontend and server | **Next.js 16** (App Router) + React 19 + Tailwind CSS 4 |
-| Database | **SQLite** via **libsql** + **Drizzle ORM** (`data/edms.db`) |
-| Passwords | **scrypt** (`node:crypto`) as `scrypt$N$r$p$salt$hash` |
-| Sessions | `edms_uid` cookie signed **HMAC-SHA256** with `AUTH_SECRET` |
-| Storage | On-disk files (`storage/`) served via a secure streaming route with permission checks |
-| OCR | **Tesseract** (Arabic/English) + local PDF text extraction |
-| Permissions | RBAC (admin / manager / staff) + confidential-document isolation by department |
-| Auditing | `audit_logs` table records every operation (view/download/upload/edit/delete/search/login) |
-
-```
-├── src/app            ← صفحات App Router + مسارات API
-│   ├── api/scan       ← المسح (محاكاة/hardware/الأجهزة)
-│   └── api/documents  ← بث الملفات الآمن + الإصدارات
-├── src/components/scanner  ← الواجهة الرئيسية + نافذة المسح من الطابعة
-├── src/actions        ← إيداع الممسوح (صورة/PDF) والموافقات
-├── src/lib            ← scrypt، الجلسات، PDF المحلي، WIA، OCR
-├── scripts/scan-wia.ps1    ← سائق المسح (WIA COM، بلا تعريفات خارجية)
-└── electron/          ← غلاف سطح المكتب (main + preload)
+```mermaid
+flowchart LR
+  User[Arabic / English operator]
+  Win[Electron Windows shell]
+  Web[Web browser]
+  Next[Next.js single Node process]
+  DB[(SQLite / libSQL)]
+  Files[(Document storage)]
+  OCR[Tesseract]
+  CI[GitHub Actions / Releases]
+  User --> Win
+  User --> Web
+  Win -->|authenticated loopback| Next
+  Web --> Next
+  Next --> DB
+  Next --> Files
+  Next --> OCR
+  Win --> CI
 ```
 
-```text
-├── src/app            ← App Router pages + API routes
-│   ├── api/scan       ← scanning (simulation/hardware/devices)
-│   └── api/documents  ← secure file streaming + versions
-├── src/components/scanner  ← main UI + printer scan window
-├── src/actions        ← scanned deposit (image/PDF) and approvals
-├── src/lib            ← scrypt, sessions, local PDF, WIA, OCR
-├── scripts/scan-wia.ps1    ← scan driver (WIA COM, no external drivers)
-└── electron/          ← desktop wrapper (main + preload)
-```
+التفاصيل والمخططات التسعة للمصادقة والمستندات وOCR وقاعدة البيانات والنسخ وElectron وCI/CD موجودة في [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md). لا توجد خدمات مصغرة أو متطلبات ORM جديدة.
 
----
+See [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) for all nine implementation diagrams. No microservices or ORM migration are required.
 
-## 🚀 التشغيل
+## التثبيت على ويندوز | Windows installation
 
-```bash
-npm install
-npm run dev      # تطوير — http://localhost:3000
-npm run build    # بناء إنتاجي
-npm start        # تشغيل إنتاجي
-```
+1. نزّل `EDMS-Archive-*-Setup-x64.exe` من [أحدث إصدار مستقر](https://github.com/zeiad6/Edms-archive/releases/latest) وطابق قيمة SHA-256 عند توفرها.
+2. شغّل المثبّت. يمكن تثبيت الإصدار الجديد فوق القديم مع الاحتفاظ ببيانات `%APPDATA%`.
+3. عند أول تشغيل، اقرأ ملف `data/bootstrap-credentials.json` المحلي أو عرضه غلاف التطبيق. لا توجد كلمة مرور افتراضية مشتركة.
+4. سجّل الدخول باسم `admin` وكلمة المرور الفريدة، ثم اختر كلمة مرور شخصية مختلفة. تُستهلك بيانات التهيئة ولا تُكتب في السجلات.
+5. أنشئ نسخة احتياطية قبل الترقية وتحقق من المستخدمين والمستندات والموافقات بعدها.
 
-## 🚀 Running
+### English
 
-```bash
-npm install
-npm run dev      # development — http://localhost:3000
-npm run build    # production build
-npm start        # production run
-```
+1. Download the x64 Setup from [the latest stable release](https://github.com/zeiad6/Edms-archive/releases/latest) and compare its SHA-256 when available.
+2. Run the installer. An existing installation can be upgraded in place while preserving user data.
+3. On first run, use the unique credential in the local `data/bootstrap-credentials.json` hand-off. There is no shared default password.
+4. Sign in as `admin` and choose a different personal password. The bootstrap entry is consumed and is not written to logs.
+5. Back up before upgrading and verify users, documents, approvals, and settings afterward.
 
-## 👥 الحساب الافتراضي
+Stable releases additionally verify Authenticode publisher identity. An unsigned CI candidate is not described as a publisher-verified stable release.
 
-عند أول تشغيل يُنشأ **حساب واحد** فقط:
+## الترقية والاستعادة | Upgrade and recovery
 
-| الحقل | القيمة |
-| --- | --- |
-| اسم المستخدم | `admin` |
-| كلمة المرور | `12345678` |
+- [دليل الترقية / Upgrade guide](./docs/UPGRADE_GUIDE.md)
+- [توافق الإصدارات والمخططات / Compatibility policy](./docs/UPGRADE_COMPATIBILITY.md)
+- [مخططات قاعدة البيانات / Database migrations](./docs/DATABASE_MIGRATIONS.md)
+- [النسخ والاستعادة / Backup and restore](./docs/BACKUP_AND_RESTORE.md)
 
-> ⚠️ تغيير كلمة المرور **إجباري** عند أول دخول. بعده لا يعمل الثابت الأصلي إطلاقاً.
-> بقية الحسابات تُنشأ من **الإعدادات ← المستخدمون**. لا توجد حسابات تجريبية أخرى،
-> لأن أي حساب يُبذر بكلمة مرور منشورة في المستودع هو باب دخول مفتوح على كل تثبيت.
+قبل الترقية، أوقف التطبيق وأنشئ نسخة احتياطية. يشمل الترحيل الحالي مخطط الجلسات (v4) ومهام OCR وFTS5 (v5). تبقى كلمات المرور المكتملة و`AUTH_SECRET` كما هي، بينما تُستبدل فقط بيانات الاعتماد الفارغة أو المشتركة القديمة ببيانات تفعيل فريدة. تُبطل كوكيز UID القديمة ويتم تسجيل الدخول من جديد.
 
-## 👥 Default Account
+Before upgrading, stop the app and create a backup. Schema v4 adds revocable sessions and v5 adds durable OCR jobs and persistent FTS5. Completed password hashes and `AUTH_SECRET` are preserved; only NULL/shared legacy credentials are rotated. Legacy UID cookies are intentionally invalidated.
 
-A fresh install seeds **one** account:
+عند الاستعادة، لا يحذف المسار ملفات WAL/SHM الحية ولا يستبدل قاعدة البيانات بناءً على الترويسة فقط. تتم الاستعادة من مجلد تجهيز موثق ثم يطبقها Electron أثناء إيقاف الخادم مع دفتر استرجاع. الاستعادة الناجحة عبر HTTP تعني «تم التجهيز» وليس «تم التطبيق».
 
-| Field | Value |
-| --- | --- |
-| Username | `admin` |
-| Password | `12345678` |
+Restore never deletes live WAL/SHM or trusts a magic header alone. It stages a validated generation, then Electron applies it while the server is stopped with a recovery journal. An HTTP success means staged, not applied.
 
-> ⚠️ Changing the password is **enforced** on first sign-in. After that the
-> original constant stops working. Create further accounts under
-> **Settings → Users**. There are no other demo accounts on purpose: a seeded
-> account whose password is published in this repository is an open door on
-> every install.
+## الأمان | Security model
 
----
+- كلمات مرور scrypt وكوكيز HMAC موقّعة، لكن التحقق الفعلي يتم عبر جلسات قاعدة البيانات ذات الانتهاء والإلغاء.
+- صلاحيات أدوار وأقسام وسرية على الخادم، مع منع الوصول للمستندات المحذوفة والمستخدمين المعطلين.
+- عزل سياق Electron وتعطيل Node integration وفرض sandbox والتحقق من main frame والمنفذ الأصلي.
+- رمز loopback عشوائي لكل تشغيل لا يظهر في URL أو السجلات، ولا يُقبل خادم آخر على المنفذ بدونه.
+- حفظ اسم المستخدم فقط، لا حفظ كلمة المرور أو فك تشفيرها عبر JavaScript.
+- فحص توقيع الملفات وSVG عبر DOMPurify في DOM حقيقي، وحدود ZIP والمسارات والروابط الرمزية.
+- تدقيق تبعيات الإنتاج والتطوير، CodeQL، فحص الأسرار، SBOM، وتحقق Authenticode للإصدار المستقر.
 
-## 🧪 الاختبارات
+For implementation and disclosure details, see [SECURITY.md](./SECURITY.md) and [docs/SECURITY_AUDIT.md](./docs/SECURITY_AUDIT.md).
 
-```bash
-npm test                  # كل الاختبارات (vitest)
-npm run test:critical     # المسارات الحرجة (backup/restore/scan/upload/documents/approvals)
-npm run db:seed:check     # فحص عدّادات الجداول الأساسية
-npm run lint              # فحص ESLint
-npm run typecheck         # فحص TypeScript
-npm run electron:pack     # تغليف تطبيق سطح المكتب
-```
+## متغيرات البيئة | Environment variables
 
-## 🧪 Tests
+| المتغير / Variable | الغرض / Purpose |
+|---|---|
+| `AUTH_SECRET` | مفتاح HMAC فريد لكل تثبيت، ≥32 حرفاً في إنتاج الويب. لا يُعاد توليده أثناء ترقية عادية. / Unique per-install HMAC secret; never regenerated on ordinary upgrades. |
+| `DATABASE_URL` | مسار SQLite محلي بصيغة `file:` وله الأولوية على `EDMS_DATA_DIR`. / Local database URL, taking precedence over `EDMS_DATA_DIR`. |
+| `EDMS_DATA_DIR` | بيانات التطبيق عند غياب `DATABASE_URL`. / Default data root when no URL is set. |
+| `EDMS_STORAGE_DIR` | جذر المستندات والمصغرات. / Document and thumbnail root. |
+| `EDMS_SCRIPTS_DIR` | جذر سكربتات المسح القابلة للكتابة. / Writable scanner-script root. |
+| `NEXT_PUBLIC_APP_URL` | عنوان HTTPS الفعلي في إنتاج الويب. / Actual production HTTPS origin. |
+| `EDMS_LOOPBACK_TOKEN` | رمز مصادقة داخلي لكل تشغيل Electron، لا يُسجّل. / Per-boot Electron loopback credential, never logged. |
+| `TESSERACT_PATH` / `TESSERACT_SRC` | مسار محرك OCR اختياري. / Optional OCR engine path. |
+| `TESSDATA_PREFIX` | مجلد نماذج العربية والإنجليزية. / Arabic/English model directory. |
+| `NEXT_PUBLIC_DONATE_URL` | رابط HTTPS اختياري للتبرع. / Optional exact HTTPS donation URL. |
+| `EDMS_SEED_DEMO_DATA` | بيانات اختبار فقط عند `true` خارج الإنتاج؛ اتركه غير مضبوط في الإنتاج. / Test fixtures only outside production. |
 
-```bash
-npm test                  # all tests (vitest)
-npm run test:critical     # critical paths (backup/restore/scan/upload/documents/approvals)
-npm run db:seed:check     # check core table counts
-npm run lint              # ESLint check
-npm run typecheck         # TypeScript check
-npm run electron:pack     # package desktop app
-```
+راجع [docs/DEPLOYMENT.md](./docs/DEPLOYMENT.md) لمتطلبات التشغيل والنشر وقيود العملية الواحدة.
 
----
+## الاختبارات والتحقق السحابي | Cloud verification
 
-## 🔐 الأمان
+كل البناء والاختبارات ومسح التبعيات والتغليف والتحقق من الإصدار يعمل على GitHub Actions. لا يحتاج المالك إلى تثبيت الحزم أو تشغيل خادم بناء على جهازه.
 
-- جلسات موقعة HMAC بلا أسرار افتراضية (فشل صريح عند غياب `AUTH_SECRET` في التطوير).
-- ملفات SVG/Office تُجبر على التنزيل ولا تُنفَّذ داخل origin التطبيق.
-- البث `inline` للصور و PDF مع `SAMEORIGIN` و `no-store` — لا أثر على القرص المحلي.
-- تدقيق كامل لكل عملية حساسة، وعزل الصلاحيات حسب القسم والسرية.
+All builds, tests, dependency scans, packaging, benchmarks, and release verification run on GitHub-hosted runners. The owner does not need a local build server.
 
-## 🔐 Security
+| Workflow | الغرض / Purpose |
+|---|---|
+| CI | TypeScript, whole-repository ESLint, unit/integration tests, Electron security tests, coverage, and production build. |
+| Security | Production/full-tree audits, secret scanning, CodeQL, dependency review, SBOM, and license policy. |
+| Database compatibility | Fresh/legacy schemas, WAL, rollback/restore, repeated boot, and isolated seed invariants. |
+| Browser E2E | Fresh activation, login/logout/replay, documents, backup, Arabic/English, screenshots, and axe checks. |
+| Performance | Same-fixture FTS correctness/timing samples and bundle-size evidence. |
+| Windows Desktop | Native rebuild, pinned OCR, NSIS candidate, sandboxed startup, upgrades, and SHA-256/provenance. |
+| Release | Exact versions, every mandatory gate, signing, SBOM, checksums, and final asset verification. |
 
-- HMAC-signed sessions with no default secrets (explicit failure when `AUTH_SECRET` is missing in development).
-- SVG/Office files are forced to download and never execute inside the app origin.
-- `inline` streaming for images and PDF with `SAMEORIGIN` and `no-store` — no trace on local disk.
-- Full audit of every sensitive operation, and permission isolation by department and confidentiality.
+دليل الاختبارات وقواعد تفسير النتائج: [docs/TESTING.md](./docs/TESTING.md). استراتيجية الاختبار الأصلية: [docs/TEST_STRATEGY.md](./docs/TEST_STRATEGY.md).
 
-## ⚙️ متغيرات البيئة
+## سجل الإصدارات | Release history
 
-| المتغير | الوصف |
-| --- | --- |
-| `AUTH_SECRET` | **إلزامي في الإنتاج** (≥32 حرفاً) — `node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"` |
-| `DATABASE_URL` | افتراضياً `file:./data/edms.db` (يُنشأ تلقائياً) |
-| `NEXT_PUBLIC_APP_URL` | عنوان النطاق الفعلي (لا `localhost` في الإنتاج) |
-| `TESSERACT_PATH` | مسار Tesseract عند عدم اكتشافه (Linux: `sudo apt install tesseract-ocr tesseract-ocr-ara`) |
-| `EDMS_DATA_DIR` / `EDMS_STORAGE_DIR` / `EDMS_SCRIPTS_DIR` | تُضبط تلقائياً من غلاف Electron |
+- **v1.1.0 (2026-11-18):** Safe Upgrade Engine, security hardening, FTS5 Spotlight, streaming PDF viewer. Installer and update metadata are published.
+- **Unreleased enterprise series:** unique activation, revocable sessions, schema v5, restore journal, OCR jobs, hardened document workflows, UI reliability, and cloud pipelines. Verification status is reported in [docs/SECURITY_AUDIT.md](./docs/SECURITY_AUDIT.md) and [CHANGELOG.md](./CHANGELOG.md).
 
-## ⚙️ Environment Variables
+See the [full changelog](./CHANGELOG.md) and [release notes](./RELEASE_NOTES.md) for implemented changes and known limitations.
 
-| Variable | Description |
-| --- | --- |
-| `AUTH_SECRET` | **Required in production** (≥32 chars) — `node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"` |
-| `DATABASE_URL` | Defaults to `file:./data/edms.db` (auto-created) |
-| `NEXT_PUBLIC_APP_URL` | Real domain URL (not `localhost` in production) |
-| `TESSERACT_PATH` | Tesseract path when not auto-detected (Linux: `sudo apt install tesseract-ocr tesseract-ocr-ara`) |
-| `EDMS_DATA_DIR` / `EDMS_STORAGE_DIR` / `EDMS_SCRIPTS_DIR` | Set automatically by the Electron wrapper |
+## استكشاف الأخطاء | Troubleshooting
 
-## 📦 النشر (إنتاج)
+### لا أستطيع تسجيل الدخول / Cannot sign in
 
-1. `npm ci` ثم `npm run build` ثم `npm start` (منفذ 3000).
-2. شغّل **عملية واحدة فقط** — SQLite ملفية لا تتحمل كتابة متزامنة من عمليات متعددة.
-3. ضع الخادم خلف وكيل عكسي (Nginx/Caddy) يُنهي TLS.
-4. النسخ الاحتياطي: أوقف الخادم، انسخ `data/edms.db` + `storage/`، ثم أعد التشغيل.
+تأكد أن ملف `bootstrap-credentials.json` موجود وأن بيانات التهيئة لم تُستهلك. كلمة المرور الافتراضية القديمة `12345678` غير مقبولة للحسابات الجديدة. لا تطبع الملف أو تشاركه. بعد تغيير كلمة المرور، استخدم الجديدة فقط.
 
-## 📦 Deployment (production)
+Check whether the bootstrap file has already been consumed. The historical shared password is not accepted for new accounts. Never print or share the hand-off file; after activation, use only the new password.
 
-1. `npm ci` then `npm run build` then `npm start` (port 3000).
-2. Run **a single process only** — file-based SQLite cannot handle concurrent writes from multiple processes.
-3. Put the server behind a reverse proxy (Nginx/Caddy) terminating TLS.
-4. Backup: stop the server, copy `data/edms.db` + `storage/`, then restart.
+### فشلت الترقية أو الاستعادة / Upgrade or restore failed
+
+أوقف EDMS ولا تحذف `restore-pending.json` أو `restore-journal.json` أو مجلدي `restore-staging` و`restore-rollback`. اتبع [دليل الترقية](./docs/UPGRADE_GUIDE.md) و[النسخ والاستعادة](./docs/BACKUP_AND_RESTORE.md). لا تنسخ قاعدة البيانات فوق اتصال مفتوح ولا تخلط قاعدة قديمة بتخزين جديد.
+
+Stop EDMS and preserve pending/journal/staging/rollback artifacts. Follow the recovery guides; never replace an open database or mix generations.
+
+### لا يعمل الماسح أو الكاميرا / Scanner or camera is unavailable
+
+WIA متاح فقط على ويندوز. اختبارات المحاكاة والأجهزة الوهمية لا تثبت عمل الماسح الحقيقي. تحقق من صلاحية الكاميرا في المتصفح والنظام، واستخدم نتائج العتاد المؤرخة إن وجدت.
+
+WIA is Windows-only. Simulation and fake-camera tests do not prove physical scanner compatibility. Check browser/OS permission and look for dated hardware evidence instead of assuming support.
+
+### لم يتوفر توقيع المثبّت / Installer is unsigned
+
+التوقيع الناشر مطلوب للإصدار المستقر الجديد. إذا لم تكن شهادة Authenticode مهيأة، يبقى النشر متوقفاً؛ لا تعتبر ملف SHA-256 بديلاً عن توقيع الناشر.
+
+Publisher signing is mandatory for a new stable release. If no Authenticode certificate is configured, publication remains blocked; a checksum is not a publisher signature.
+
+## القيود الحالية | Known limitations
+
+- Physical WIA hardware is not certified by GitHub-hosted runners; hardware-independent tests do not replace a real-device pass.
+- No Authenticode signing secrets were configured at audit time. Stable publication remains blocked until a certificate and expected thumbprint are supplied.
+- Performance claims require the retained same-fixture measurements in `performance.yml`; source review alone is not a benchmark.
+- Multi-process/multi-replica deployment against one SQLite file is unsupported. Use exactly one Node process.
+- Some restore, OCR, camera, PDF, and Windows behaviors remain subject to their actual cloud job results. Unverified items are not advertised as tested.
+
+## المساهمة والرخصة | Contributing and license
+
+اقرأ [CONTRIBUTING.md](./CONTRIBUTING.md) لقواعد الفروع والاختبارات والتوثيق وسلامة البيانات، و[SECURITY.md](./SECURITY.md) للإبلاغ الخاص عن الثغرات.
+
+EDMS Archive is licensed under [Apache License 2.0](./LICENSE). The package metadata declares `Apache-2.0`; third-party license inventories are generated in the security workflow.
 
 ---
 
 <div align="center">
 
-**تم التطوير بواسطة ZeidexSoft** · [🌐 zeidexlink.zeidexsoft.com/zeidex](https://zeidexlink.zeidexsoft.com/zeidex) · [📦 GitHub](https://github.com/zeiad6/Edms-archive) · نظام الأرشفة الإلكترونية EDMS · Developed by ZeidexSoft
+**تم التطوير بواسطة ZeidexSoft · Developed by ZeidexSoft**
+
+[الموقع / Website](https://zeidexlink.zeidexsoft.com/zeidex) · [GitHub](https://github.com/zeiad6/Edms-archive) · [الإصدارات / Releases](https://github.com/zeiad6/Edms-archive/releases)
 
 </div>
