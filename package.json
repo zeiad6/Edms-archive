@@ -23,8 +23,9 @@
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "test:e2e": "playwright test",
+    "test:electron": "node --test electron/*.test.cjs",
     "test:critical": "vitest run src/app/api/critical-guards.test.ts src/lib/__tests__/session-signing.test.ts",
-    "db:seed:check": "node --experimental-strip-types scripts/seed-check.ts",
+    "db:seed:check": "tsx scripts/seed-check.ts",
     "icons": "node scripts/gen-icons.cjs",
     "electron:pack": "node scripts/build-electron.cjs",
     "electron:rebuild": "electron-rebuild -f -w @libsql/client,sharp"
@@ -47,7 +48,7 @@
     "fuse.js": "^7.5.0",
     "lucide-react": "^1.25.0",
     "mark.js": "^8.11.1",
-    "mermaid": "^11.16.0",
+    "mermaid": "12.4.1",
     "next": "16.5.1",
     "pdfjs-dist": "^4.0.379",
     "react": "19.2.6",
@@ -61,12 +62,26 @@
     "semver": "^7.8.5",
     "readdir-glob": "4.0.0",
     "source-map-js": "1.3.0",
-    "ws": "8.23.2"
+    "ws": "8.23.2",
+    "cross-spawn": "7.1.2",
+    "fast-uri": "3.1.9",
+    "ip-address": "10.7.7",
+    "postcss": "8.5.34",
+    "tar@7": "7.5.24",
+    "undici@6": "6.29.2",
+    "undici@7": "7.30.5",
+    "undici@8": "8.14.1",
+    "minimatch@10": "11.0.12",
+    "brace-expansion@1": "1.1.22",
+    "brace-expansion@2": "2.1.8",
+    "brace-expansion@5": "5.1.4",
+    "@vercel/cli-config": {
+      "zod": "4.6.7"
+    }
   },
   "_nativeRebuildNote": "ABI mismatch fix: run npm run electron:rebuild after npm ci on the packaging host to recompile @libsql/client+sharp against Electron 43 headers (alternative: electron-builder npmRebuild:true, kept false here for faster deterministic builds).",
   "devDependencies": {
     "@axe-core/playwright": "4.14.1",
-    "@cyclonedx/cyclonedx-npm": "7.0.1",
     "@electron/rebuild": "4.2.1",
     "@next/bundle-analyzer": "16.5.1",
     "@playwright/test": "1.65.2",
@@ -78,18 +93,18 @@
     "@types/node": "22.19.15",
     "@types/react": "19.2.14",
     "@types/react-dom": "19.2.3",
-    "@vitest/coverage-v8": "4.1.11",
-    "drizzle-kit": "0.31.10",
-    "electron": "^43.4.0",
+    "@vitest/coverage-v8": "4.1.12",
+    "drizzle-kit": "0.31.11",
+    "electron": "43.9.2",
     "electron-builder": "^26.15.3",
     "eslint": "9.39.4",
     "eslint-config-next": "16.5.1",
     "javascript-obfuscator": "^5.5.0",
     "jsdom": "^30.0.1",
-    "license-checker-rseidelsohn": "5.0.1",
-    "postcss": "8.5.8",
+    "postcss": "8.5.34",
     "tailwindcss": "4.1.17",
+    "tsx": "4.23.15",
     "typescript": "5.9.3",
-    "vitest": "^4.1.10"
+    "vitest": "4.1.12"
   }
 }

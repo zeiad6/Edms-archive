@@ -32,10 +32,6 @@ jobs:
         run: |
           set -o pipefail
           npm audit --audit-level=high 2>&1 | tee audit-full.log
-      - name: License inventory
-        run: npx --no-install license-checker-rseidelsohn --json --out licenses.json
-      - name: Enforce strong-copyleft license policy
-        run: npx --no-install license-checker-rseidelsohn --failOn 'AGPL-3.0;AGPL-3.0-only;AGPL-3.0-or-later;GPL-3.0;GPL-3.0-only;GPL-3.0-or-later'
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
@@ -43,9 +39,8 @@ jobs:
           path: |
             audit-production.log
             audit-full.log
-            licenses.json
           if-no-files-found: ignore
-          retention-days: 14
+          retention-days: 10
 
   secret-scan:
     runs-on: ubuntu-latest
@@ -111,12 +106,20 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version-file: .nvmrc
-          cache: npm
-      - run: npm ci --include=optional --ignore-scripts
-      - name: Generate CycloneDX npm SBOM
-        run: npx --no-install cyclonedx-npm --output-file sbom-npm.json
+      - name: Generate CycloneDX SBOM from the reviewed lockfile
+        uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0
+        with:
+          file: ./package-lock.json
+          format: cyclonedx-json
+          output-file: sbom-npm.json
+          syft-version: v1.57.2
+          artifact-name: npm-sbom
+          upload-release-assets: false
+          upload-artifact-retention: 10
+      - name: Enforce SBOM license policy
+        run: node scripts/check-sbom-licenses.mjs sbom-npm.json sbom-license-report.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: npm-sbom
-          path: sbom-npm.json
-          retention-days: 30
+          name: sbom-license-evidence
+          path: sbom-license-report.json
+          retention-days: 10

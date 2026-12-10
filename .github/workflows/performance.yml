@@ -30,7 +30,7 @@ jobs:
         with:
           name: search-performance-evidence
           path: search-benchmark.json
-          retention-days: 30
+          retention-days: 10
 
   bundle-analysis:
     runs-on: ubuntu-latest
@@ -60,4 +60,4 @@ jobs:
             performance-build.log
             .next/analyze/
           if-no-files-found: ignore
-          retention-days: 30
+          retention-days: 10

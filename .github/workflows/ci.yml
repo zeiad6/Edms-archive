@@ -35,6 +35,8 @@ jobs:
         run: npm run lint -- --max-warnings=0
       - name: Unit and integration tests
         run: npm test
+      - name: Electron main-process security tests
+        run: npm run test:electron
       - name: Coverage
         run: npm run test:coverage
       - name: Repository and vendored-worker validation
@@ -49,7 +51,7 @@ jobs:
             coverage/
             repository-validation.json
           if-no-files-found: ignore
-          retention-days: 14
+          retention-days: 10
 
   security:
     uses: ./.github/workflows/security.yml
@@ -123,4 +125,4 @@ jobs:
             build.log
             build-manifest.txt
           if-no-files-found: ignore
-          retention-days: 14
+          retention-days: 10

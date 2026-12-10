@@ -2,7 +2,7 @@
 appId: sa.edms.archive
 productName: أرشيف
 copyright: Copyright © 2026 — وزارة التخطيط (مثال)
-electronVersion: 43.4.0
+electronVersion: 43.9.2
 
 # The packaged app loads its REAL main from dist/electron/main.cjs (obfuscated
 # copy staged by build-electron.cjs); package.json's `main` stays pointing at

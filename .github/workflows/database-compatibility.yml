@@ -32,6 +32,8 @@ jobs:
         env:
           DATABASE_URL: file:${{ runner.temp }}/edms-seed-check.db
           AUTH_SECRET: ci-only-not-a-production-secret-0123456789abcdef
+          EDMS_SEED_CHECK: '1'
+          EDMS_SEED_CHECK_CLEANUP: '1'
         run: |
           set -o pipefail
           npm run db:seed:check 2>&1 | tee seed-check.log
@@ -43,4 +45,4 @@ jobs:
             database-compatibility.log
             seed-check.log
           if-no-files-found: ignore
-          retention-days: 14
+          retention-days: 10

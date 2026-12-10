@@ -46,4 +46,4 @@ jobs:
           name: dependency-lockfile-evidence
           path: dependency-lock.diff
           if-no-files-found: ignore
-          retention-days: 14
+          retention-days: 10
