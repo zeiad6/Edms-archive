@@ -1,12 +1,17 @@
 import { NextResponse } from "next/server";
 import {
+  chmodSync,
   existsSync,
   lstatSync,
   mkdirSync,
+  readFileSync,
+  readdirSync,
   realpathSync,
   rmSync,
+  unlinkSync,
   writeFileSync,
 } from "node:fs";
+import { randomBytes } from "node:crypto";
 import path from "node:path";
 import AdmZip from "adm-zip";
 import { getCurrentUser, logAudit } from "@/lib/server";
@@ -34,8 +39,16 @@ const MAX_BACKUP_SIZE = 500 * 1024 * 1024;
 const MAX_UNCOMPRESSED_SIZE = 1024 * 1024 * 1024;
 const MAX_ENTRY_COUNT = 10_000;
 const SQLITE_MAGIC_HEADER = "SQLite format 3\0";
+const RESTORE_UPLOAD_TTL_MS = 10 * 60 * 1000;
+const UPLOAD_TOKEN_PATTERN = /^[a-f0-9]{64}$/;
 
 class UserFacingError extends Error {}
+
+class UploadTokenError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
+}
 
 interface PartManifestEntry {
   id: string;
@@ -43,6 +56,29 @@ interface PartManifestEntry {
   size: number;
   count: number;
 }
+
+interface ArchiveManifest {
+  app: string;
+  parts?: PartManifestEntry[];
+}
+
+interface ParsedArchive {
+  zip: InstanceType<typeof AdmZip>;
+  manifest: ArchiveManifest;
+  buffer: Buffer;
+}
+
+interface RestoreUploadMetadata {
+  userId: string;
+  expiresAt: number;
+}
+
+interface RestoreUploadPaths {
+  archivePath: string;
+  metadataPath: string;
+}
+
+type CurrentAdmin = NonNullable<Awaited<ReturnType<typeof getCurrentUser>>>;
 
 type ZipEntry = ReturnType<InstanceType<typeof AdmZip>["getEntries"]>[number];
 
@@ -94,6 +130,221 @@ function validateEntries(entries: ZipEntry[]): void {
   }
 }
 
+function parseArchive(buffer: Buffer): ParsedArchive {
+  if (buffer.length > MAX_BACKUP_SIZE) {
+    throw new UserFacingError("حجم ملف النسخة الاحتياطية يتجاوز الحد المسموح (500 ميجابايت)");
+  }
+  const zip = new AdmZip(buffer);
+  validateEntries(zip.getEntries());
+  const manifestEntry = zip.getEntry("manifest.json");
+  if (!manifestEntry) throw new UserFacingError("الملف لا يحتوي على manifest.json");
+  const manifest = JSON.parse(manifestEntry.getData().toString("utf8")) as ArchiveManifest;
+  if (manifest.app !== "edms-archive") {
+    throw new UserFacingError("هذا ليس ملف نسخة احتياطية صالح لهذا التطبيق");
+  }
+  return { zip, manifest, buffer };
+}
+
+async function readUploadedArchive(file: FormDataEntryValue | null): Promise<ParsedArchive> {
+  if (
+    !file ||
+    typeof file !== "object" ||
+    !("arrayBuffer" in file) ||
+    typeof (file as File).arrayBuffer !== "function"
+  ) {
+    throw new UserFacingError("لم يتم إرفاق ملف ZIP");
+  }
+  if ("size" in file && typeof (file as { size?: unknown }).size === "number") {
+    if ((file as { size: number }).size > MAX_BACKUP_SIZE) {
+      throw new UserFacingError("حجم ملف النسخة الاحتياطية يتجاوز الحد المسموح (500 ميجابايت)");
+    }
+  }
+  return parseArchive(Buffer.from(await file.arrayBuffer()));
+}
+
+function invalidUploadToken(status = 410): UploadTokenError {
+  return new UploadTokenError("رمز رفع الاستعادة غير صالح أو منتهي الصلاحية؛ اختر الملف مجدداً", status);
+}
+
+function ensureRestoreUploadDir(dataDir: string): string {
+  const uploadDir = path.resolve(dataDir, "restore-uploads");
+  if (!isPathInside(path.resolve(dataDir), uploadDir) || uploadDir === path.resolve(dataDir)) {
+    throw new Error("Restore upload directory escapes the data directory");
+  }
+  mkdirSync(uploadDir, { recursive: true, mode: 0o700 });
+  const stat = lstatSync(uploadDir);
+  if (!stat.isDirectory() || stat.isSymbolicLink()) {
+    throw new Error("Restore upload directory is unsafe");
+  }
+  chmodSync(uploadDir, 0o700);
+  if (!isPathInside(realpathSync(dataDir), realpathSync(uploadDir))) {
+    throw new Error("Restore upload directory resolves outside the data directory");
+  }
+  return uploadDir;
+}
+
+function restoreUploadPaths(uploadDir: string, token: string): RestoreUploadPaths {
+  if (!UPLOAD_TOKEN_PATTERN.test(token)) throw invalidUploadToken(400);
+  const archivePath = path.resolve(uploadDir, `${token}.zip`);
+  const metadataPath = path.resolve(uploadDir, `${token}.json`);
+  if (
+    path.dirname(archivePath) !== path.resolve(uploadDir) ||
+    path.dirname(metadataPath) !== path.resolve(uploadDir) ||
+    !isPathInside(uploadDir, archivePath) ||
+    !isPathInside(uploadDir, metadataPath)
+  ) {
+    throw invalidUploadToken(400);
+  }
+  return { archivePath, metadataPath };
+}
+
+function discardRestoreUpload(paths: RestoreUploadPaths): void {
+  // Remove metadata first so a crashed cleanup cannot leave a usable token.
+  for (const filePath of [paths.metadataPath, paths.archivePath]) {
+    try {
+      rmSync(filePath, { force: true });
+    } catch {
+      // A later request's stale cleanup retries orphaned upload artifacts.
+    }
+  }
+}
+
+function readUploadMetadata(metadataPath: string): RestoreUploadMetadata | null {
+  try {
+    const stat = lstatSync(metadataPath);
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 4096) return null;
+    const value = JSON.parse(readFileSync(metadataPath, "utf8")) as Partial<RestoreUploadMetadata>;
+    if (
+      !value ||
+      typeof value.userId !== "string" ||
+      typeof value.expiresAt !== "number" ||
+      !Number.isSafeInteger(value.expiresAt) ||
+      value.expiresAt < 0
+    ) {
+      return null;
+    }
+    return { userId: value.userId, expiresAt: value.expiresAt };
+  } catch {
+    return null;
+  }
+}
+
+function cleanupStaleRestoreUploads(uploadDir: string): void {
+  const now = Date.now();
+  let entries: string[];
+  try {
+    entries = readdirSync(uploadDir);
+  } catch {
+    return;
+  }
+
+  const tokens = new Set<string>();
+  for (const entry of entries) {
+    const match = /^([a-f0-9]{64})\.(?:zip|json)$/.exec(entry);
+    if (match) tokens.add(match[1]);
+  }
+
+  for (const token of tokens) {
+    const paths = restoreUploadPaths(uploadDir, token);
+    try {
+      const metadataStat = lstatSync(paths.metadataPath);
+      const metadata = readUploadMetadata(paths.metadataPath);
+      if (metadata?.expiresAt !== undefined && metadata.expiresAt <= now) {
+        discardRestoreUpload(paths);
+        continue;
+      }
+      if (!metadata && now - metadataStat.mtimeMs >= RESTORE_UPLOAD_TTL_MS) {
+        discardRestoreUpload(paths);
+        continue;
+      }
+      if (!existsSync(paths.archivePath) && now - metadataStat.mtimeMs >= RESTORE_UPLOAD_TTL_MS) {
+        discardRestoreUpload(paths);
+      }
+    } catch {
+      // Missing metadata leaves an orphaned ZIP. Clean it only after a full TTL,
+      // so a concurrent phase-1 write is never mistaken for a stale upload.
+      try {
+        const archiveStat = lstatSync(paths.archivePath);
+        if (now - archiveStat.mtimeMs >= RESTORE_UPLOAD_TTL_MS) discardRestoreUpload(paths);
+      } catch {
+        // Both halves may already have been consumed by another request.
+      }
+    }
+  }
+}
+
+function saveRestoreUpload(dataDir: string, userId: number, buffer: Buffer): {
+  token: string;
+  expiresAt: number;
+} {
+  const uploadDir = ensureRestoreUploadDir(dataDir);
+  cleanupStaleRestoreUploads(uploadDir);
+  const expiresAt = Date.now() + RESTORE_UPLOAD_TTL_MS;
+
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const token = randomBytes(32).toString("hex");
+    const paths = restoreUploadPaths(uploadDir, token);
+    try {
+      writeFileSync(paths.archivePath, buffer, { flag: "wx", mode: 0o600 });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EEXIST") continue;
+      throw error;
+    }
+
+    try {
+      const metadata: RestoreUploadMetadata = { userId: String(userId), expiresAt };
+      writeFileSync(paths.metadataPath, JSON.stringify(metadata), {
+        encoding: "utf8",
+        flag: "wx",
+        mode: 0o600,
+      });
+      return { token, expiresAt };
+    } catch (error) {
+      rmSync(paths.archivePath, { force: true });
+      if ((error as NodeJS.ErrnoException).code === "EEXIST") continue;
+      throw error;
+    }
+  }
+  throw new Error("Could not allocate a unique restore upload token");
+}
+
+function claimRestoreUpload(dataDir: string, token: string, userId: number): RestoreUploadPaths {
+  if (!UPLOAD_TOKEN_PATTERN.test(token)) throw invalidUploadToken(400);
+  const uploadDir = ensureRestoreUploadDir(dataDir);
+  cleanupStaleRestoreUploads(uploadDir);
+  const paths = restoreUploadPaths(uploadDir, token);
+
+  let metadata: RestoreUploadMetadata | null;
+  try {
+    const archiveStat = lstatSync(paths.archivePath);
+    if (!archiveStat.isFile() || archiveStat.isSymbolicLink()) throw new Error("Unsafe upload");
+    metadata = readUploadMetadata(paths.metadataPath);
+    if (!metadata) throw new Error("Invalid upload metadata");
+  } catch {
+    // A concurrent winner may already have unlinked the metadata. Leave its
+    // ZIP alone; stale cleanup removes genuinely orphaned artifacts later.
+    throw invalidUploadToken();
+  }
+
+  if (metadata.expiresAt <= Date.now()) {
+    discardRestoreUpload(paths);
+    throw invalidUploadToken();
+  }
+  if (metadata.userId !== String(userId)) {
+    throw new UploadTokenError("رمز رفع الاستعادة مرتبط بمسؤول آخر", 403);
+  }
+
+  try {
+    // unlink is deliberately not forced: if two requests race, only one can
+    // claim the metadata and therefore only one can consume the upload.
+    unlinkSync(paths.metadataPath);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") throw invalidUploadToken();
+    throw error;
+  }
+  return paths;
+}
+
 function restartInstructions(): string {
   return "تم تجهيز الاستعادة فقط ولم تُعدّل قاعدة البيانات أو ملفات التخزين الحية. أوقف خادم EDMS ثم أعد تشغيل التطبيق ليتولى Electron تطبيق العملية من مجلد التجهيز؛ لا تحذف ملف restore-pending.json قبل اكتمال إعادة التشغيل.";
 }
@@ -101,11 +352,13 @@ function restartInstructions(): string {
 /**
  * POST /api/restore — validate and stage a restore, never apply it online.
  *
- * Phase 1 (ZIP only) returns the selectable manifest. Phase 2 additionally
- * requires selectedParts and confirmRestart=true. Every selected part is staged
- * under dataDir/restore-staging/<operationId>; storage/scripts/config are not
- * merged into live locations. The response therefore says restartRequired and
- * never reports the restore as applied.
+ * Phase 1 (ZIP only) validates and stores a short-lived, owner-bound upload,
+ * then returns its selectable manifest and an opaque uploadToken. Phase 2 uses
+ * that single-use token, selectedParts and confirmRestart=true; it reloads and
+ * revalidates the ZIP and consumes the token on every outcome after ownership
+ * is verified. The legacy direct ZIP phase 2 remains accepted for API clients.
+ * Every selected part is staged under dataDir/restore-staging/<operationId>;
+ * storage/scripts/config are never merged into live locations.
  */
 export async function POST(request: Request) {
   const user = await getCurrentUser();
@@ -124,38 +377,70 @@ export async function POST(request: Request) {
   }
 
   const file = form.get("file");
+  const rawToken = form.get("uploadToken");
+  if (rawToken !== null && typeof rawToken !== "string") {
+    return NextResponse.json({ ok: false, error: "رمز رفع الاستعادة غير صالح" }, { status: 400 });
+  }
+  const uploadToken = typeof rawToken === "string" ? rawToken.trim() : "";
+  if ((rawToken !== null && !uploadToken) || (uploadToken && file !== null)) {
+    return NextResponse.json(
+      { ok: false, error: "أرسل رمز الرفع فقط في مرحلة تجهيز الاستعادة" },
+      { status: 400 },
+    );
+  }
   const selectedValues = form
     .getAll("selectedParts")
     .map((value) => String(value).trim())
     .filter(Boolean);
 
-  let zip: InstanceType<typeof AdmZip>;
-  let manifest: { app: string; parts?: PartManifestEntry[] };
+  if (!uploadToken) {
+    return handleRestoreForm({ user, file, selectedValues, form, archivePath: null });
+  }
+
+  let claimed: RestoreUploadPaths;
   try {
-    if (
-      !file ||
-      typeof file !== "object" ||
-      !("arrayBuffer" in file) ||
-      typeof (file as File).arrayBuffer !== "function"
-    ) {
-      throw new UserFacingError("لم يتم إرفاق ملف ZIP");
+    claimed = claimRestoreUpload(resolveRuntimePaths().dataDir, uploadToken, user.id);
+  } catch (error) {
+    if (error instanceof UploadTokenError) {
+      return NextResponse.json({ ok: false, error: error.message }, { status: error.status });
     }
-    if ("size" in file && typeof (file as { size?: unknown }).size === "number") {
-      if ((file as { size: number }).size > MAX_BACKUP_SIZE) {
+    console.error("[restore] upload token claim failed", error);
+    return NextResponse.json(
+      { ok: false, error: "تعذّر قراءة ملف الرفع المؤقت؛ اختر الملف مجدداً" },
+      { status: 500 },
+    );
+  }
+
+  try {
+    return await handleRestoreForm({ user, file: null, selectedValues, form, archivePath: claimed.archivePath });
+  } finally {
+    // A valid owner claim is single-use whether validation, snapshot creation,
+    // confirmation, staging, publication or auditing succeeds or fails.
+    discardRestoreUpload(claimed);
+  }
+}
+
+async function handleRestoreForm(input: {
+  user: CurrentAdmin;
+  file: FormDataEntryValue | null;
+  selectedValues: string[];
+  form: FormData;
+  archivePath: string | null;
+}): Promise<Response> {
+  const { user, file, selectedValues, form, archivePath } = input;
+  let parsed: ParsedArchive;
+  try {
+    if (archivePath) {
+      const stat = lstatSync(archivePath);
+      if (!stat.isFile() || stat.isSymbolicLink()) {
+        throw new UserFacingError("ملف الرفع المؤقت غير صالح؛ اختر الملف مجدداً");
+      }
+      if (stat.size > MAX_BACKUP_SIZE) {
         throw new UserFacingError("حجم ملف النسخة الاحتياطية يتجاوز الحد المسموح (500 ميجابايت)");
       }
-    }
-    const buffer = Buffer.from(await file.arrayBuffer());
-    if (buffer.length > MAX_BACKUP_SIZE) {
-      throw new UserFacingError("حجم ملف النسخة الاحتياطية يتجاوز الحد المسموح (500 ميجابايت)");
-    }
-    zip = new AdmZip(buffer);
-    validateEntries(zip.getEntries());
-    const manifestEntry = zip.getEntry("manifest.json");
-    if (!manifestEntry) throw new UserFacingError("الملف لا يحتوي على manifest.json");
-    manifest = JSON.parse(manifestEntry.getData().toString("utf8")) as typeof manifest;
-    if (manifest.app !== "edms-archive") {
-      throw new UserFacingError("هذا ليس ملف نسخة احتياطية صالح لهذا التطبيق");
+      parsed = parseArchive(readFileSync(archivePath));
+    } else {
+      parsed = await readUploadedArchive(file);
     }
   } catch (error) {
     return NextResponse.json(
@@ -166,15 +451,37 @@ export async function POST(request: Request) {
       { status: 400 },
     );
   }
+  const { zip, manifest } = parsed;
 
   if (selectedValues.length === 0) {
+    if (archivePath) {
+      return NextResponse.json({ ok: false, error: "لم يتم اختيار أي جزء للاستعادة" }, { status: 400 });
+    }
     const parts = (Array.isArray(manifest.parts) ? manifest.parts : []).map((part) => ({
       id: part.id,
       name: part.name,
       size: part.size ?? 0,
       count: part.count ?? 0,
     }));
-    return NextResponse.json({ ok: true, needSelection: true, manifest: { parts } });
+    try {
+      const upload = saveRestoreUpload(resolveRuntimePaths().dataDir, user.id, parsed.buffer);
+      return NextResponse.json(
+        {
+          ok: true,
+          needSelection: true,
+          manifest: { parts },
+          uploadToken: upload.token,
+          uploadExpiresAt: new Date(upload.expiresAt).toISOString(),
+        },
+        { headers: { "Cache-Control": "no-store" } },
+      );
+    } catch (error) {
+      console.error("[restore] temporary upload failed", error);
+      return NextResponse.json(
+        { ok: false, error: "فشل حفظ ملف الرفع المؤقت؛ لم تبدأ الاستعادة" },
+        { status: 500 },
+      );
+    }
   }
 
   if (selectedValues.some((id) => !PART_IDS.has(id as RestorePart))) {

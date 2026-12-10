@@ -25,12 +25,14 @@ interface RestoreResponse {
   ok: boolean;
   needSelection?: boolean;
   manifest?: { parts: PartInfo[] };
+  uploadToken?: string;
   applied?: string[];
   pendingRestart?: string[];
+  restartInstructions?: string;
   error?: string;
 }
 
-type BusyState = null | "backup" | "check" | "restore";
+type BusyState = null | "check" | "restore";
 
 type Status = { kind: "ok" | "err"; text: string } | null;
 
@@ -38,12 +40,12 @@ type Status = { kind: "ok" | "err"; text: string } | null;
  * Backup & restore control card (client component — the settings page is
  * server-rendered, so the interactive parts live here).
  *
- * Backup: fetch /api/backup → blob → object-URL download (reliable filename
- * + binary handling vs a plain <a download>).
+ * Backup uses a direct navigation to the streaming attachment endpoint; the
+ * browser never buffers the generated ZIP in a Blob.
  *
- * Restore: two-phase — phase 1 POSTs just the zip to /api/restore which
- * validates it and returns the manifest parts (no client-side zip parsing);
- * phase 2 POSTs the zip again with the user's selectedParts[].
+ * Restore uploads the ZIP once. Phase 1 returns the manifest and a short-lived
+ * upload token; phase 2 sends only that token, the selected parts and the
+ * explicit restart confirmation.
  */
 export function BackupRestoreCard() {
   useLang(); // re-render when the language toggles
@@ -52,32 +54,28 @@ export function BackupRestoreCard() {
   const [parts, setParts] = useState<PartInfo[] | null>(null);
   const [checked, setChecked] = useState<Set<string>>(new Set());
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [uploadToken, setUploadToken] = useState<string | null>(null);
+  const [restartConfirmed, setRestartConfirmed] = useState(false);
   const [status, setStatus] = useState<Status>(null);
 
-  const doBackup = useCallback(async () => {
-    setBusy("backup");
+  const doBackup = useCallback(() => {
     setStatus(null);
-    try {
-      const res = await fetch("/api/backup");
-      if (!res.ok) throw new Error(String(res.status));
-      const blob = await res.blob();
-      const cd = res.headers.get("content-disposition") || "";
-      const m = cd.match(/filename="?([^";]+)"?/);
-      const filename = m ? m[1] : "edms-backup.zip";
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = filename;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 10_000);
-      setStatus({ kind: "ok", text: t("تم إنشاء النسخة الاحتياطية بنجاح") });
-    } catch {
-      setStatus({ kind: "err", text: t("فشل إنشاء النسخة الاحتياطية") });
-    } finally {
-      setBusy(null);
-    }
+    const a = document.createElement("a");
+    a.href = "/api/backup";
+    a.download = "";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setStatus({ kind: "ok", text: t("بدأ تنزيل النسخة الاحتياطية") });
+  }, []);
+
+  const resetUpload = useCallback(() => {
+    setParts(null);
+    setChecked(new Set());
+    setSelectedFile(null);
+    setUploadToken(null);
+    setRestartConfirmed(false);
+    if (fileRef.current) fileRef.current.value = "";
   }, []);
 
   const onFileSelected = useCallback(async (file: File) => {
@@ -85,6 +83,8 @@ export function BackupRestoreCard() {
     setSelectedFile(file);
     setParts(null);
     setChecked(new Set());
+    setUploadToken(null);
+    setRestartConfirmed(false);
     setStatus(null);
     setBusy("check");
     try {
@@ -99,46 +99,55 @@ export function BackupRestoreCard() {
       if (list.length === 0) {
         throw new Error(t("لا توجد أجزاء قابلة للاستعادة في الملف"));
       }
+      if (!data.uploadToken) {
+        throw new Error(t("لم يصدر رمز رفع مؤقت؛ اختر الملف مجدداً"));
+      }
       setParts(list);
       setChecked(new Set(list.map((p) => p.id)));
+      setUploadToken(data.uploadToken);
     } catch (e) {
       setStatus({
         kind: "err",
         text: e instanceof Error ? t(e.message) : t("فشل تحليل ملف النسخة الاحتياطية"),
       });
-      setSelectedFile(null);
-      if (fileRef.current) fileRef.current.value = "";
+      resetUpload();
     } finally {
       setBusy(null);
     }
-  }, []);
+  }, [resetUpload]);
 
   const doRestore = useCallback(async () => {
-    if (!selectedFile || checked.size === 0) {
+    if (!uploadToken || checked.size === 0) {
       setStatus({ kind: "err", text: t("لم يتم اختيار أي جزء للاستعادة") });
+      return;
+    }
+    if (!restartConfirmed) {
+      setStatus({ kind: "err", text: t("يلزم تأكيد الأجزاء المحددة وإعادة التشغيل") });
       return;
     }
     setBusy("restore");
     setStatus(null);
     try {
       const fd = new FormData();
-      fd.append("file", selectedFile);
+      fd.append("uploadToken", uploadToken);
       for (const id of checked) fd.append("selectedParts", id);
+      fd.append("confirmRestart", "true");
       const res = await fetch("/api/restore", { method: "POST", body: fd });
       const data = (await res.json()) as RestoreResponse;
       if (!res.ok || !data.ok) {
         throw new Error(data.error || t("فشلت الاستعادة"));
       }
-      const needsRestart = (data.pendingRestart ?? []).length > 0;
       setStatus({
         kind: "ok",
-        text: t("تمت الاستعادة بنجاح") +
-          (needsRestart ? ` — ${t("سيتم تطبيق قاعدة البيانات والإعدادات بعد إعادة تشغيل التطبيق")}` : ""),
+        text: data.restartInstructions || t(
+          "تم تجهيز الاستعادة فقط. أوقف الخادم ثم أعد تشغيل التطبيق لتطبيق الأجزاء المحددة."
+        ),
       });
-      setParts(null);
-      setSelectedFile(null);
-      if (fileRef.current) fileRef.current.value = "";
+      resetUpload();
     } catch (e) {
+      // The server consumes a claimed token on failure as well as success, so a
+      // retry must start with a newly selected and uploaded ZIP.
+      resetUpload();
       setStatus({
         kind: "err",
         text: e instanceof Error ? t(e.message) : t("فشلت الاستعادة"),
@@ -146,7 +155,7 @@ export function BackupRestoreCard() {
     } finally {
       setBusy(null);
     }
-  }, [selectedFile, checked]);
+  }, [uploadToken, checked, restartConfirmed, resetUpload]);
 
   function togglePart(id: string) {
     setChecked((prev) => {
@@ -155,16 +164,16 @@ export function BackupRestoreCard() {
       else next.add(id);
       return next;
     });
+    // Confirmation always names the exact selection that will be staged.
+    setRestartConfirmed(false);
   }
 
-  const busyLabel =
-    busy === "backup"
-      ? t("جاري إنشاء النسخة الاحتياطية…")
-      : busy === "check"
-        ? t("جاري تحليل الملف…")
-        : busy === "restore"
-          ? t("جاري الاستعادة…")
-          : null;
+  const selectedParts = (parts ?? []).filter((part) => checked.has(part.id));
+  const busyLabel = busy === "check"
+    ? t("جاري تحليل الملف…")
+    : busy === "restore"
+      ? t("جاري تجهيز الاستعادة…")
+      : null;
 
   return (
     <Card className="card-sheen p-5 sm:p-6">
@@ -184,11 +193,7 @@ export function BackupRestoreCard() {
         disabled={busy !== null}
         className="inline-flex items-center gap-2 rounded-xl bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground shadow-md shadow-primary/25 transition-all duration-150 hover:-translate-y-px hover:bg-primary/90 hover:shadow-lg active:translate-y-0 disabled:cursor-not-allowed disabled:opacity-60"
       >
-        {busy === "backup" ? (
-          <RefreshCw className="h-4 w-4 animate-spin" />
-        ) : (
-          <Download className="h-4 w-4" />
-        )}
+        <Download className="h-4 w-4" />
         {t("إنشاء نسخة احتياطية")}
       </button>
 
@@ -235,6 +240,7 @@ export function BackupRestoreCard() {
                   <input
                     type="checkbox"
                     checked={checked.has(p.id)}
+                    disabled={busy !== null}
                     onChange={() => togglePart(p.id)}
                     className="h-4 w-4 rounded border-border accent-primary"
                   />
@@ -245,13 +251,31 @@ export function BackupRestoreCard() {
                 </label>
               ))}
             </div>
-            <p className="mt-2 text-[11px] leading-relaxed text-muted-foreground">
-              {t("ملاحظة: استعادة قاعدة البيانات والإعدادات تتطلب إعادة تشغيل التطبيق")}
-            </p>
+            <div className="mt-3 rounded-xl border border-amber-500/25 bg-amber-500/10 px-3 py-2.5 text-xs leading-6 text-foreground">
+              <p>
+                <span className="font-semibold">{t("الأجزاء المحددة:")} </span>
+                {selectedParts.map((part) => t(part.name || part.id)).join("، ")}
+              </p>
+              <p className="mt-1 text-muted-foreground">
+                {t("لن تُعدّل الملفات الحية الآن. سيُجهّز كل جزء محدد، ثم يُطبّق فقط بعد إيقاف الخادم وإعادة تشغيل التطبيق.")}
+              </p>
+              <label className="mt-2 flex cursor-pointer items-start gap-2.5 font-semibold">
+                <input
+                  type="checkbox"
+                  checked={restartConfirmed}
+                  disabled={busy !== null}
+                  onChange={(event) => setRestartConfirmed(event.target.checked)}
+                  className="mt-1 h-4 w-4 shrink-0 rounded border-border accent-primary"
+                />
+                <span>
+                  {t("أؤكد اختيار الأجزاء المعروضة أعلاه وأوافق على تجهيز الاستعادة مع إيقاف الخادم وإعادة تشغيل التطبيق لتطبيقها.")}
+                </span>
+              </label>
+            </div>
             <button
               type="button"
               onClick={doRestore}
-              disabled={busy !== null || checked.size === 0}
+              disabled={busy !== null || checked.size === 0 || !restartConfirmed}
               className="mt-3 inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white shadow-md shadow-emerald-600/25 transition-all duration-150 hover:-translate-y-px hover:bg-emerald-500 hover:shadow-lg active:translate-y-0 disabled:cursor-not-allowed disabled:opacity-60"
             >
               {busy === "restore" ? (
@@ -259,7 +283,7 @@ export function BackupRestoreCard() {
               ) : (
                 <Upload className="h-4 w-4" />
               )}
-              {t("استعادة الأجزاء المحددة")}
+              {t("تجهيز استعادة الأجزاء المحددة")}
             </button>
           </div>
         )}
