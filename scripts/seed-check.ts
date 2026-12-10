@@ -16,6 +16,8 @@ interface CountRow {
   docTypes: number;
   templates: number;
   sessions: number;
+  ocrJobs: number;
+  ftsRows: number;
 }
 
 async function counts(): Promise<CountRow> {
@@ -27,7 +29,9 @@ async function counts(): Promise<CountRow> {
     (SELECT COUNT(*) FROM tags) AS tags,
     (SELECT COUNT(*) FROM doc_types) AS docTypes,
     (SELECT COUNT(*) FROM document_templates) AS templates,
-    (SELECT COUNT(*) FROM sessions) AS sessions`);
+    (SELECT COUNT(*) FROM sessions) AS sessions,
+    (SELECT COUNT(*) FROM ocr_jobs) AS ocrJobs,
+    (SELECT COUNT(*) FROM documents_fts) AS ftsRows`);
   const row = rows[0];
   if (!row) throw new Error("Seed invariant query returned no row");
   return row;
@@ -41,7 +45,7 @@ async function main() {
   assert(process.env.EDMS_SEED_CHECK === "1", "Refusing seed check without EDMS_SEED_CHECK=1");
   assert(databaseUrl.startsWith("file:"), "Seed check requires a local file DATABASE_URL");
   const dbFile = checkedDbFile!;
-  const tempRoot = resolve(tmpdir());
+  const tempRoot = resolve(process.env.RUNNER_TEMP || tmpdir());
   const rel = relative(tempRoot, dbFile);
   assert(rel && !rel.startsWith("..") && !isAbsolute(rel), "Seed check database must be inside the runner temp directory");
 
@@ -81,7 +85,12 @@ main()
     process.exitCode = 1;
   })
   .finally(() => {
-    client.close();
+    try {
+      client.close();
+    } catch {
+      // An early validation failure can leave the client already closed; retain
+      // the original invariant failure rather than replacing it with cleanup noise.
+    }
     if (process.env.EDMS_SEED_CHECK_CLEANUP === "1" && checkedDbFile) {
       for (const suffix of ["", "-wal", "-shm"]) rmSync(`${checkedDbFile}${suffix}`, { force: true });
     }

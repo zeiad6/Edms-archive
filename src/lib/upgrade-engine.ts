@@ -17,8 +17,9 @@ import { validateSqliteDatabaseFile } from "@/lib/sqlite-validation";
  *   2 — Document soft-delete (deleted_at, deleted_by_id) & metadata columns (keywords, source, notes, doc_type, doc_type_id)
  *   3 — Additive documents.ocr_text column + repair literal 'CURRENT_TIMESTAMP' strings + doc_type_id backfill
  *   4 — Revocable server-side sessions with effective user, real actor and expiry
+ *   5 — Durable OCR jobs and persistent transactionally maintained FTS5
  */
-export const TARGET_SCHEMA_VERSION = 4;
+export const TARGET_SCHEMA_VERSION = 5;
 export const MAX_PRE_UPGRADE_SNAPSHOTS = 5;
 
 export interface AppVersionRecord {

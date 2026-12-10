@@ -217,7 +217,7 @@ describe("legacy credential migration", () => {
     }
     expect(await second.db.select().from(second.schema.sessions)).toHaveLength(0);
     const version = await second.db.all(sql`PRAGMA user_version`) as Array<{ user_version: number }>;
-    expect(version[0].user_version).toBe(4);
+    expect(version[0].user_version).toBe(5);
 
     const fileBefore = readFileSync(credentialFile, "utf8");
     const hashesBefore = migrated.map((user) => user.passwordHash);

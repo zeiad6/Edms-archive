@@ -3,6 +3,7 @@ import {
   text,
   integer,
   index,
+  unique,
   primaryKey,
 } from "drizzle-orm/sqlite-core";
 import { sql } from "drizzle-orm";
@@ -232,6 +233,35 @@ export const documentVersions = sqliteTable(
 );
 
 /**
+ * Durable OCR work keyed to exact document content. A new storage key gets a new
+ * job, while retries share one row and a bounded lease instead of duplicating work.
+ */
+export const ocrJobs = sqliteTable(
+  "ocr_jobs",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    documentId: integer("document_id")
+      .notNull()
+      .references(() => documents.id, { onDelete: "cascade" }),
+    storageKey: text("storage_key").notNull(),
+    status: text("status", { enum: ["pending", "running", "done", "failed"] })
+      .notNull()
+      .default("pending"),
+    attempts: integer("attempts").notNull().default(0),
+    leaseOwner: text("lease_owner"),
+    leaseExpiresAt: text("lease_expires_at"),
+    lastError: text("last_error"),
+    createdAt: text("created_at").notNull().default(sql`(CURRENT_TIMESTAMP)`),
+    updatedAt: text("updated_at").notNull().default(sql`(CURRENT_TIMESTAMP)`),
+  },
+  (t) => [
+    unique("ocr_jobs_document_storage_unique").on(t.documentId, t.storageKey),
+    index("ocr_jobs_document_idx").on(t.documentId),
+    index("ocr_jobs_status_lease_idx").on(t.status, t.leaseExpiresAt),
+  ],
+);
+
+/**
  * Append-only audit trail. Every significant action (create, update,
  * delete, approve, etc.) is recorded here. Never updated or deleted.
  */
@@ -259,6 +289,7 @@ export type Session = typeof sessions.$inferSelect;
 export type Folder = typeof folders.$inferSelect;
 export type Tag = typeof tags.$inferSelect;
 export type Document = typeof documents.$inferSelect;
+export type OcrJob = typeof ocrJobs.$inferSelect;
 export type AuditLog = typeof auditLogs.$inferSelect;
 /**
  * Document approval workflow requests. A requester assigns an approver;

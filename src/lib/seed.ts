@@ -99,10 +99,17 @@ const DDL = [
   `CREATE INDEX IF NOT EXISTS documents_created_at_idx ON documents(created_at)`,
   `CREATE INDEX IF NOT EXISTS documents_updated_at_idx ON documents(updated_at)`,
   `CREATE INDEX IF NOT EXISTS documents_doc_date_idx ON documents(doc_date)`,
+  `CREATE VIRTUAL TABLE IF NOT EXISTS documents_fts USING fts5(title, description, content_text, ocr_text, content='documents', content_rowid='id')`,
+  `CREATE TRIGGER IF NOT EXISTS documents_fts_ai AFTER INSERT ON documents BEGIN INSERT INTO documents_fts(rowid, title, description, content_text, ocr_text) VALUES (new.id, new.title, new.description, new.content_text, new.ocr_text); END`,
+  `CREATE TRIGGER IF NOT EXISTS documents_fts_ad AFTER DELETE ON documents BEGIN DELETE FROM documents_fts WHERE rowid = old.id; END`,
+  `CREATE TRIGGER IF NOT EXISTS documents_fts_au AFTER UPDATE OF title, description, content_text, ocr_text ON documents BEGIN DELETE FROM documents_fts WHERE rowid = old.id; INSERT INTO documents_fts(rowid, title, description, content_text, ocr_text) VALUES (new.id, new.title, new.description, new.content_text, new.ocr_text); END`,
   `CREATE TABLE IF NOT EXISTS document_tags (document_id INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE, tag_id INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE, PRIMARY KEY (document_id, tag_id))`,
   `CREATE INDEX IF NOT EXISTS doctags_tag_idx ON document_tags(tag_id)`,
   `CREATE TABLE IF NOT EXISTS document_versions (id INTEGER PRIMARY KEY AUTOINCREMENT, document_id INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE, version INTEGER NOT NULL, storage_key TEXT NOT NULL, original_name TEXT NOT NULL, file_size INTEGER NOT NULL, note TEXT, uploaded_by_id INTEGER NOT NULL REFERENCES users(id), created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP))`,
   `CREATE INDEX IF NOT EXISTS versions_doc_idx ON document_versions(document_id)`,
+  `CREATE TABLE IF NOT EXISTS ocr_jobs (id INTEGER PRIMARY KEY AUTOINCREMENT, document_id INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE, storage_key TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','running','done','failed')), attempts INTEGER NOT NULL DEFAULT 0, lease_owner TEXT, lease_expires_at TEXT, last_error TEXT, created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP), updated_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP), UNIQUE(document_id, storage_key))`,
+  `CREATE INDEX IF NOT EXISTS ocr_jobs_document_idx ON ocr_jobs(document_id)`,
+  `CREATE INDEX IF NOT EXISTS ocr_jobs_status_lease_idx ON ocr_jobs(status, lease_expires_at)`,
   `CREATE TABLE IF NOT EXISTS audit_logs (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER REFERENCES users(id), user_name TEXT, action TEXT NOT NULL, entity_type TEXT, entity_id INTEGER, details TEXT, created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP))`,
   `CREATE INDEX IF NOT EXISTS audit_entity_idx ON audit_logs(entity_type, entity_id)`,
   `CREATE INDEX IF NOT EXISTS audit_user_idx ON audit_logs(user_id)`,
@@ -282,6 +289,52 @@ const MIGRATIONS: NumberedMigration[] = [
       await client.execute("CREATE INDEX IF NOT EXISTS sessions_expires_idx ON sessions(expires_at)");
     },
   },
+  {
+    version: 5,
+    description: "Durable OCR jobs and transactionally maintained persistent FTS5",
+    up: async () => {
+      await client.execute(`CREATE TABLE IF NOT EXISTS ocr_jobs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        document_id INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+        storage_key TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','running','done','failed')),
+        attempts INTEGER NOT NULL DEFAULT 0,
+        lease_owner TEXT,
+        lease_expires_at TEXT,
+        last_error TEXT,
+        created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP),
+        updated_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP),
+        UNIQUE(document_id, storage_key)
+      )`);
+      await client.execute("CREATE INDEX IF NOT EXISTS ocr_jobs_document_idx ON ocr_jobs(document_id)");
+      await client.execute("CREATE INDEX IF NOT EXISTS ocr_jobs_status_lease_idx ON ocr_jobs(status, lease_expires_at)");
+      await client.execute(`CREATE VIRTUAL TABLE IF NOT EXISTS documents_fts USING fts5(
+        title, description, content_text, ocr_text, content='documents', content_rowid='id'
+      )`);
+      await client.execute("DELETE FROM documents_fts");
+      await client.execute(`
+        INSERT INTO documents_fts(rowid, title, description, content_text, ocr_text)
+        SELECT id, title, description, content_text, ocr_text FROM documents
+      `);
+      await client.execute(`CREATE TRIGGER IF NOT EXISTS documents_fts_ai AFTER INSERT ON documents BEGIN
+        INSERT INTO documents_fts(rowid, title, description, content_text, ocr_text)
+        VALUES (new.id, new.title, new.description, new.content_text, new.ocr_text);
+      END`);
+      await client.execute(`CREATE TRIGGER IF NOT EXISTS documents_fts_ad AFTER DELETE ON documents BEGIN
+        DELETE FROM documents_fts WHERE rowid = old.id;
+      END`);
+      await client.execute(`CREATE TRIGGER IF NOT EXISTS documents_fts_au AFTER UPDATE OF title, description, content_text, ocr_text ON documents BEGIN
+        DELETE FROM documents_fts WHERE rowid = old.id;
+        INSERT INTO documents_fts(rowid, title, description, content_text, ocr_text)
+        VALUES (new.id, new.title, new.description, new.content_text, new.ocr_text);
+      END`);
+      await client.execute(`
+        INSERT OR IGNORE INTO ocr_jobs(document_id, storage_key, status, attempts, created_at, updated_at)
+        SELECT id, storage_key, CASE WHEN ocr_processed = -1 THEN 'failed' ELSE 'pending' END,
+          0, created_at, updated_at FROM documents WHERE ocr_processed IN (0, -1)
+      `);
+    },
+  },
 ];
 
 // The integrator moves TARGET_SCHEMA_VERSION to 4 with this series. Using the
@@ -328,6 +381,11 @@ async function reconcileAdditiveSchema(): Promise<void> {
     SET doc_type_id = (SELECT id FROM doc_types WHERE doc_types.name = documents.doc_type)
     WHERE doc_type_id IS NULL AND doc_type IS NOT NULL
       AND EXISTS (SELECT 1 FROM doc_types WHERE doc_types.name = documents.doc_type)
+  `);
+  await client.execute(`
+    INSERT OR IGNORE INTO ocr_jobs(document_id, storage_key, status, attempts, created_at, updated_at)
+    SELECT id, storage_key, CASE WHEN ocr_processed = -1 THEN 'failed' ELSE 'pending' END,
+      0, created_at, updated_at FROM documents WHERE ocr_processed IN (0, -1)
   `);
 }
 
