@@ -28,6 +28,13 @@ interface PdfViewerResources {
   pdfDoc: Pick<pdfjsLib.PDFDocumentProxy, "destroy"> | null;
 }
 
+/** Release the canvas backing store without reading a mutable ref during cleanup. */
+export function resetCanvasBackingStore(canvas: HTMLCanvasElement | null): void {
+  if (!canvas) return;
+  canvas.width = 1;
+  canvas.height = 1;
+}
+
 /** Cancel rendering before destroying the task/document that owns its pages. */
 export async function releasePdfViewerResources({
   renderTask,
@@ -201,7 +208,6 @@ export function DocViewer({
   useEffect(() => {
     if (!isPdf(mime)) return;
     let cancelled = false;
-    const canvas = canvasRef.current;
     setPdfLoading(true);
     setPdfError("");
     setPdfDoc(null);
@@ -259,10 +265,6 @@ export function DocViewer({
       renderTaskRef.current = null;
       loadingTaskRef.current = null;
       pdfDocRef.current = null;
-      if (canvas) {
-        canvas.width = 1;
-        canvas.height = 1;
-      }
       void releasePdfViewerResources(resources);
     };
   }, [id, mime, url]);
@@ -324,6 +326,9 @@ export function DocViewer({
         // Document teardown also cancels rendering.
       }
       renderTaskRef.current = null;
+      // The render effect owns the live canvas that is mounted at this point,
+      // so this cleanup is the safe place to release its backing store.
+      resetCanvasBackingStore(canvas);
     };
   }, [pdfDoc, pageNum, zoom, rotation]);
 

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { releasePdfViewerResources } from "@/components/doc-viewer";
+import { releasePdfViewerResources, resetCanvasBackingStore } from "@/components/doc-viewer";
 import type * as pdfjsLib from "pdfjs-dist";
 
 function renderTask() {
@@ -17,6 +17,23 @@ function pdfDoc() {
     destroy: vi.fn().mockResolvedValue(undefined),
   } as unknown as Pick<pdfjsLib.PDFDocumentProxy, "destroy">;
 }
+
+describe("resetCanvasBackingStore (viewer cleanup lifecycle)", () => {
+  it("releases the backing store of the canvas that was mounted when the effect ran", () => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 640;
+    canvas.height = 480;
+
+    resetCanvasBackingStore(canvas);
+
+    expect(canvas.width).toBe(1);
+    expect(canvas.height).toBe(1);
+  });
+
+  it("tolerates a detached or missing canvas", () => {
+    expect(() => resetCanvasBackingStore(null)).not.toThrow();
+  });
+});
 
 describe("releasePdfViewerResources (viewer cleanup lifecycle)", () => {
   it("cancels the render task and destroys the loading task without double-destroying the document", async () => {

@@ -27,6 +27,10 @@ class MockXHR {
   addEventListener = vi.fn();
   removeEventListener = vi.fn();
   overrideMimeType = vi.fn();
+
+  constructor() {
+    created.push(this);
+  }
 }
 
 const created: MockXHR[] = [];
@@ -43,10 +47,10 @@ afterEach(() => {
 });
 
 describe("upload cancellation", () => {
-  it("aborts every in-flight XHR when the upload list is cleared", async () => {
+  it("aborts the in-flight XHR when the component unmounts", async () => {
     const file = new File(["contract"], "contract.pdf", { type: "application/pdf" });
 
-    render(<UploadForm departments={[]} folders={[]} tags={[]} docTypes={[]} />);
+    const view = render(<UploadForm departments={[]} folders={[]} tags={[]} docTypes={[]} />);
 
     const input = screen.getByLabelText(/اختيار ملفات للرفع/);
     fireEvent.change(input, { target: { files: [file] } });
@@ -60,9 +64,8 @@ describe("upload cancellation", () => {
     const xhr = created[0];
     expect(xhr.aborted).toBe(false);
 
-    // Clearing the uploads invokes clearAll, which aborts every XHR.
-    const cancel = screen.getByRole("button", { name: /إلغاء الرفع/ });
-    fireEvent.click(cancel);
+    // Unmounting runs the cleanup closure that this branch changed.
+    view.unmount();
 
     expect(xhr.abort).toHaveBeenCalled();
     expect(xhr.aborted).toBe(true);

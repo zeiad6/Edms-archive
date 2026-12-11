@@ -31,19 +31,22 @@ A `ref` object is stable, but `ref.current` is mutable and may hold a different 
 
 Capture the ref value into a plain local variable inside the effect body so the cleanup closes over the snapshot taken when the effect ran, then use that local in the cleanup. This keeps every cancellation / release semantic intact:
 
-**doc-viewer** — capture the canvas once at effect start; the canvas element is stable across document changes, so the cleanup still releases the backing store for the same canvas:
+**doc-viewer** — move the canvas reset out of the document-load effect and into the render effect, which already captures the mounted canvas at effect-start time. The render effect is the only place where the live canvas is guaranteed to be attached, so its cleanup can safely release the backing store through the new `resetCanvasBackingStore` helper without reading a mutable ref after it may have changed:
 ```ts
-let cancelled = false;
-const canvas = canvasRef.current;
-// ...
+// document-load effect cleanup now only releases PDF resources
+void releasePdfViewerResources(resources);
+
+// render effect cleanup
 return () => {
   cancelled = true;
-  // ...
-  if (canvas) {
-    canvas.width = 1;
-    canvas.height = 1;
+  try {
+    renderTaskRef.current?.cancel();
+  } catch {
+    // Document teardown also cancels rendering.
   }
-  void releasePdfViewerResources(resources);
+  renderTaskRef.current = null;
+  // `canvas` is captured in this effect while it is mounted.
+  resetCanvasBackingStore(canvas);
 };
 ```
 
