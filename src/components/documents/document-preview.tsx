@@ -35,22 +35,20 @@ function TextPreview({ url, title }: { url: string; title: string }) {
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
-    let cancelled = false;
+    const controller = new AbortController();
+    setText(null);
+    setFailed(false);
     // 200KB cap — enough for a card preview without freezing on huge CSVs.
-    fetch(url)
+    fetch(url, { signal: controller.signal, credentials: "same-origin" })
       .then((r) => {
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
         return r.text();
       })
-      .then((t) => {
-        if (!cancelled) setText(t.slice(0, 200_000));
-      })
+      .then((value) => setText(value.slice(0, 200_000)))
       .catch(() => {
-        if (!cancelled) setFailed(true);
+        if (!controller.signal.aborted) setFailed(true);
       });
-    return () => {
-      cancelled = true;
-    };
+    return () => controller.abort();
   }, [url]);
 
   if (failed || text === "") {

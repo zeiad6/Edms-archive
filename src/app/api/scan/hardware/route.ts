@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { randomUUID } from "node:crypto";
 import { readFile, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -46,7 +47,7 @@ export async function GET(request: NextRequest) {
     );
   }
 
-  const out = path.join(tmpdir(), `edms-wia-${Date.now()}.jpg`);
+  const out = path.join(tmpdir(), `edms-wia-${randomUUID()}.jpg`);
   // The Electron shell sets EDMS_SCRIPTS_DIR (the packaged script lives in
   // resources next to the app; inside an asar it is not directly executable).
   // Mirror of /api/scan/route.ts — never rely on process.cwd() in the
@@ -74,6 +75,7 @@ export async function GET(request: NextRequest) {
       color: colorEntry.id,
     });
   } catch (e) {
+    await unlink(out).catch(() => {});
     // scan-wia.ps1 exit codes: 0 = OK, 1 = scan failed, 2 = no scanner found
     // (WIA Type-1 device), 3 = WIA COM unavailable. execFile rejects on any
     // non-zero exit and sets err.code to the process exit code, so the

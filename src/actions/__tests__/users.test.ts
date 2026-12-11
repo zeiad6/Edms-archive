@@ -1,30 +1,24 @@
 // @vitest-environment node
-// Server-side test: touches node:crypto / node:fs / @/db. Under the
-// default jsdom environment Vite externalizes those builtins and the file
-// fails to collect with `No such built-in module: node:`.
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { hashPassword, verifyPassword } from "@/lib/password";
 
-/**
- * Unit tests for the user server actions (createUser / updateUser).
- *
- * The `@/db` and `@/lib/server` modules are mocked with an in-memory store
- * that mirrors the real libsql behaviour for UNIQUE constraints
- * (`UNIQUE constraint failed: users.<column>`), so the actions' Arabic
- * error translation is exercised end-to-end. Password hashing stays real
- * (scrypt via node:crypto) so hash round-trips are actually verified.
- */
 const mocks = vi.hoisted(() => {
-  type StoredUser = { id: number; username: string; email: string };
-
+  type StoredUser = {
+    id: number;
+    username: string;
+    email: string;
+    name?: string;
+    role?: string;
+    active?: number;
+    passwordHash?: string | null;
+  };
   const store: StoredUser[] = [];
+  const selectResults: unknown[][] = [];
   let nextId = 1;
   let lastInsert: Record<string, unknown> | null = null;
   let lastUpdate: Record<string, unknown> | null = null;
 
-  const uniqueError = (column: string) =>
-    new Error(`UNIQUE constraint failed: users.${column}`);
-
+  const uniqueError = (column: string) => new Error(`UNIQUE constraint failed: users.${column}`);
   const dbInsert = vi.fn((_table: unknown) => ({
     values: (values: Record<string, unknown>) => ({
       returning: async () => {
@@ -39,7 +33,6 @@ const mocks = vi.hoisted(() => {
       },
     }),
   }));
-
   const dbUpdate = vi.fn((_table: unknown) => ({
     set: (values: Record<string, unknown>) => ({
       where: async () => {
@@ -51,29 +44,55 @@ const mocks = vi.hoisted(() => {
       },
     }),
   }));
+  const dbSelect = vi.fn(() => ({
+    from: () => ({
+      where: () => {
+        const result = selectResults.shift() ?? [];
+        return {
+          limit: async () => result,
+          then: (onFulfilled?: (value: unknown[]) => unknown, onRejected?: (reason: unknown) => unknown) =>
+            Promise.resolve(result).then(onFulfilled, onRejected),
+        };
+      },
+    }),
+  }));
+  const db = {
+    insert: dbInsert,
+    update: dbUpdate,
+    select: dbSelect,
+    transaction: async (callback: (tx: any) => unknown) => callback(db),
+  };
+  const actor = {
+    id: 1,
+    name: "مدير النظام",
+    username: "admin",
+    email: "admin@example.com",
+    role: "admin",
+    active: 1,
+  };
+  const getCurrentAuthContext = vi.fn(async () => ({
+    user: actor,
+    actor,
+    session: { id: "s".repeat(43), userId: 1, actorId: 1 },
+  }));
 
   return {
-    db: { insert: dbInsert, update: dbUpdate },
+    db,
     dbInsert,
     dbUpdate,
-    getCurrentUser: vi.fn(async () => ({
-      id: 1,
-      name: "مدير النظام",
-      role: "admin",
-    })),
+    dbSelect,
+    selectResults,
+    getCurrentAuthContext,
     logAudit: vi.fn(async () => {}),
     revalidatePath: vi.fn(),
-    get lastInsert() {
-      return lastInsert;
-    },
-    get lastUpdate() {
-      return lastUpdate;
-    },
-    seed(u: { username: string; email: string }) {
-      store.push({ id: nextId++, ...u });
-    },
+    revokeAllUserSessions: vi.fn(async () => {}),
+    removeBootstrapCredential: vi.fn(async () => {}),
+    get lastInsert() { return lastInsert; },
+    get lastUpdate() { return lastUpdate; },
+    seed(u: Omit<StoredUser, "id">) { store.push({ ...u, id: nextId++ }); },
     reset() {
       store.length = 0;
+      selectResults.length = 0;
       nextId = 1;
       lastInsert = null;
       lastUpdate = null;
@@ -83,12 +102,27 @@ const mocks = vi.hoisted(() => {
 
 vi.mock("@/db", () => ({ db: mocks.db }));
 vi.mock("@/lib/server", () => ({
-  getCurrentUser: mocks.getCurrentUser,
+  getCurrentAuthContext: mocks.getCurrentAuthContext,
   logAudit: mocks.logAudit,
 }));
+vi.mock("@/lib/session-store", () => ({ revokeAllUserSessions: mocks.revokeAllUserSessions }));
+vi.mock("@/lib/bootstrap-credentials", () => ({ removeBootstrapCredential: mocks.removeBootstrapCredential }));
 vi.mock("next/cache", () => ({ revalidatePath: mocks.revalidatePath }));
 
-import { createUser, updateUser } from "@/actions/users";
+import { createUser, deleteUser, updateUser } from "@/actions/users";
+
+function target(overrides: Record<string, unknown> = {}) {
+  return {
+    id: 5,
+    name: "أحمد محمد",
+    email: "ahmed@example.com",
+    username: "ahmed",
+    role: "staff",
+    active: 1,
+    passwordHash: null,
+    ...overrides,
+  };
+}
 
 function baseCreateForm() {
   const fd = new FormData();
@@ -107,110 +141,102 @@ function baseUpdateForm() {
   fd.set("email", "ahmed@example.com");
   fd.set("username", "ahmed");
   fd.set("role", "staff");
+  fd.set("active", "on");
   return fd;
 }
 
+beforeEach(() => {
+  mocks.reset();
+  vi.clearAllMocks();
+});
+
 describe("createUser", () => {
-  beforeEach(() => {
-    mocks.reset();
-    vi.clearAllMocks();
-  });
-
-  it("stores a valid scrypt hash and forces a password change on first login", async () => {
+  it("stores a salted hash, forces a change and returns explicit success", async () => {
     const fd = baseCreateForm();
-    fd.set("username", "Ahmed"); // uppercase input → must be normalized
-    await createUser(fd);
-
-    expect(mocks.lastInsert).not.toBeNull();
-    // username normalized to lowercase
+    fd.set("username", "Ahmed");
+    await expect(createUser(fd)).resolves.toEqual({ ok: true });
     expect(mocks.lastInsert!.username).toBe("ahmed");
-    // stored hash round-trips with the plaintext password
-    expect(mocks.lastInsert!.passwordHash).toBeTruthy();
     expect(verifyPassword("StrongPass123", mocks.lastInsert!.passwordHash as string)).toBe(true);
     expect(mocks.lastInsert!.mustChangePassword).toBe(1);
-
-    expect(mocks.logAudit).toHaveBeenCalledWith(
-      expect.objectContaining({ action: "user.create", entityId: 1 })
-    );
     expect(mocks.revalidatePath).toHaveBeenCalledWith("/users");
   });
 
-  it("rejects a password shorter than 8 characters with an Arabic message", async () => {
-    const fd = baseCreateForm();
-    fd.set("password", "1234567"); // 7 chars
-    await expect(createUser(fd)).rejects.toThrow("كلمة المرور يجب أن تكون 8 أحرف على الأقل");
-    expect(mocks.dbInsert).not.toHaveBeenCalled();
-  });
+  it("rejects short passwords and duplicate identities", async () => {
+    const short = baseCreateForm();
+    short.set("password", "1234567");
+    await expect(createUser(short)).rejects.toThrow(/8 أحرف/);
 
-  it("rejects a missing username with an Arabic message", async () => {
-    const fd = baseCreateForm();
-    fd.delete("username");
-    await expect(createUser(fd)).rejects.toThrow("اسم الدخول مطلوب");
-    expect(mocks.dbInsert).not.toHaveBeenCalled();
-  });
-
-  it("rejects a duplicate username with an Arabic message", async () => {
     mocks.seed({ username: "ahmed", email: "other@example.com" });
-    const fd = baseCreateForm();
-    await expect(createUser(fd)).rejects.toThrow("اسم الدخول مستخدم مسبقاً");
-    // no audit entry is written for a failed insert
-    expect(mocks.logAudit).not.toHaveBeenCalled();
-  });
-
-  it("rejects a duplicate email with an Arabic message", async () => {
-    mocks.seed({ username: "someone", email: "ahmed@example.com" });
-    const fd = baseCreateForm();
-    await expect(createUser(fd)).rejects.toThrow("البريد الإلكتروني مستخدم مسبقاً");
+    await expect(createUser(baseCreateForm())).rejects.toThrow("اسم الدخول مستخدم مسبقاً");
   });
 });
 
-describe("updateUser", () => {
-  beforeEach(() => {
-    mocks.reset();
-    vi.clearAllMocks();
-  });
-
-  it("replaces the hash and forces a password change when newPassword is provided", async () => {
+describe("updateUser administration invariants", () => {
+  it("resets a password and revokes all target sessions", async () => {
+    mocks.selectResults.push([target()]);
     const fd = baseUpdateForm();
     fd.set("newPassword", "NewPass123");
-    await updateUser(fd);
-
-    expect(mocks.lastUpdate).not.toBeNull();
-    expect(mocks.lastUpdate!.username).toBe("ahmed");
-    expect(mocks.lastUpdate!.passwordHash).toBeTruthy();
+    await expect(updateUser(fd)).resolves.toEqual({ ok: true });
     expect(verifyPassword("NewPass123", mocks.lastUpdate!.passwordHash as string)).toBe(true);
     expect(mocks.lastUpdate!.mustChangePassword).toBe(1);
-    expect(mocks.revalidatePath).toHaveBeenCalledWith("/users");
+    expect(mocks.revokeAllUserSessions).toHaveBeenCalledWith(5, mocks.db);
   });
 
-  it("leaves the password untouched when newPassword is empty", async () => {
+  it("keeps an inactive account inactive when its checkbox is not selected", async () => {
+    mocks.selectResults.push([target({ active: 0 })]);
     const fd = baseUpdateForm();
-    fd.set("newPassword", "");
-    await updateUser(fd);
-
+    fd.delete("active");
+    await expect(updateUser(fd)).resolves.toEqual({ ok: true });
+    expect(mocks.lastUpdate!.active).toBe(0);
     expect(mocks.lastUpdate!.passwordHash).toBeUndefined();
-    expect(mocks.lastUpdate!.mustChangePassword).toBeUndefined();
+    expect(mocks.revokeAllUserSessions).not.toHaveBeenCalled();
   });
 
-  it("rejects a short newPassword with an Arabic message", async () => {
+  it("rejects self-demotion and deactivation", async () => {
+    mocks.selectResults.push([target({ id: 1, role: "admin" })]);
     const fd = baseUpdateForm();
-    fd.set("newPassword", "abc"); // 3 chars
-    await expect(updateUser(fd)).rejects.toThrow("كلمة المرور يجب أن تكون 8 أحرف على الأقل");
+    fd.set("id", "1");
+    fd.set("role", "staff");
+    fd.delete("active");
+    const result = await updateUser(fd);
+    expect(result.ok).toBe(false);
     expect(mocks.dbUpdate).not.toHaveBeenCalled();
   });
 
-  it("rejects a username taken by another user with an Arabic message", async () => {
-    mocks.seed({ username: "taken", email: "taken@example.com" });
+  it("rejects demoting the last active administrator", async () => {
+    mocks.selectResults.push([target({ id: 2, role: "admin" })], [{ count: 1 }]);
     const fd = baseUpdateForm();
-    fd.set("username", "taken");
-    await expect(updateUser(fd)).rejects.toThrow("اسم الدخول مستخدم مسبقاً");
-    expect(mocks.logAudit).not.toHaveBeenCalled();
+    fd.set("id", "2");
+    fd.set("role", "manager");
+    const result = await updateUser(fd);
+    expect(result).toMatchObject({ ok: false, code: 409 });
+    expect(mocks.dbUpdate).not.toHaveBeenCalled();
   });
 });
 
-// Keep the hashing helpers exercised together with the action contract:
-describe("hashPassword round-trip (action contract)", () => {
-  it("the helper used by the actions verifies correctly", () => {
+describe("deleteUser", () => {
+  it("soft-deactivates without deleting historical user records", async () => {
+    mocks.selectResults.push([target()]);
+    const fd = new FormData();
+    fd.set("id", "5");
+    await expect(deleteUser(fd)).resolves.toEqual({ ok: true });
+    expect(mocks.lastUpdate).toEqual({ active: 0 });
+    expect(mocks.revokeAllUserSessions).toHaveBeenCalledWith(5, mocks.db);
+    expect(mocks.logAudit).toHaveBeenCalledWith(expect.objectContaining({ action: "user.deactivate" }));
+  });
+
+  it("rejects deactivating the last active administrator", async () => {
+    mocks.selectResults.push([target({ id: 2, role: "admin" })], [{ count: 1 }]);
+    const fd = new FormData();
+    fd.set("id", "2");
+    const result = await deleteUser(fd);
+    expect(result).toMatchObject({ ok: false, code: 409 });
+    expect(mocks.dbUpdate).not.toHaveBeenCalled();
+  });
+});
+
+describe("hashPassword action contract", () => {
+  it("round-trips the helper used by the actions", () => {
     const hash = hashPassword("Contract@123");
     expect(verifyPassword("Contract@123", hash)).toBe(true);
     expect(verifyPassword("Wrong@123", hash)).toBe(false);

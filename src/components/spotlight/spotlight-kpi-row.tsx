@@ -32,8 +32,8 @@ export interface SpotlightKpiRowProps {
 
 const TONE_TILE: Record<SpotlightKpiTone, string> = {
   indigo: "bg-indigo-500/10 text-indigo-600 dark:text-indigo-300",
-  emerald: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-300",
-  amber: "bg-amber-500/10 text-amber-600 dark:text-amber-300",
+  emerald: "bg-emerald-500/10 text-emerald-800 dark:text-emerald-300",
+  amber: "bg-amber-500/10 text-amber-800 dark:text-amber-300",
   sky: "bg-sky-500/10 text-sky-600 dark:text-sky-300",
   violet: "bg-violet-500/10 text-violet-600 dark:text-violet-300",
   rose: "bg-rose-500/10 text-rose-600 dark:text-rose-300",
@@ -44,6 +44,7 @@ const TONE_TILE: Record<SpotlightKpiTone, string> = {
  * Layout idea (header + hero value + delta badge + 2 breakdown rows) is inspired
  * by that card; all markup here is original and follows repo tokens
  * (section-card / icon-tile / shadow-card / animate-rise).
+ * Currently not routed: a host must supply data and any desired action handler.
  */
 export function SpotlightKpiRow({ items, onMenuAction }: SpotlightKpiRowProps) {
   useLang(); // re-render on language toggle
@@ -83,6 +84,7 @@ function SpotlightKpiCard({
         <h3 className="min-w-0 flex-1 truncate text-sm font-bold text-foreground">
           {t(item.labelAr)}
         </h3>
+        {onMenuAction && (
         <div className="relative shrink-0">
           <button
             type="button"
@@ -124,6 +126,7 @@ function SpotlightKpiCard({
             ))}
           </div>
         </div>
+        )}
       </div>
 
       {/* Hero value + unit */}
@@ -142,7 +145,7 @@ function SpotlightKpiCard({
           <span
             className={
               trend.dir === "up"
-                ? "inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5 text-xs font-bold text-emerald-600 dark:text-emerald-300"
+                ? "inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5 text-xs font-bold text-emerald-800 dark:text-emerald-300"
                 : trend.dir === "down"
                   ? "inline-flex items-center gap-1 rounded-full bg-rose-500/10 px-2 py-0.5 text-xs font-bold text-rose-600 dark:text-rose-300"
                   : "inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-xs font-bold text-muted-foreground"

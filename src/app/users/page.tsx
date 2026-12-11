@@ -1,4 +1,4 @@
-import { Users as UsersIcon, Plus, FileText } from "lucide-react";
+import { Users as UsersIcon, Plus, FileText, ShieldAlert } from "lucide-react";
 import { db } from "@/db";
 import { users, departments, documents } from "@/db/schema";
 import { eq, desc, sql } from "drizzle-orm";
@@ -9,12 +9,25 @@ import type { UserRow } from "@/components/users/user-row";
 import { getCurrentUser } from "@/lib/server";
 import { ts } from "@/lib/i18n";
 import { getServerLang } from "@/lib/server-lang";
+import { can, checkPermission } from "@/lib/permissions";
 
 export const dynamic = "force-dynamic";
 
 export default async function UsersPage() {
   const lang = await getServerLang();
   const currentUser = await getCurrentUser();
+  const viewPermission = checkPermission(currentUser, "users.view");
+  if (!viewPermission.ok) {
+    return (
+      <div className="flex min-h-[60vh] flex-col items-center justify-center gap-3 px-6 text-center">
+        <ShieldAlert className="h-10 w-10 text-danger" />
+        <h2 className="text-xl font-bold text-foreground">{ts(lang, "لا تملك صلاحية الوصول")}</h2>
+        <p className="text-sm text-muted-foreground">{ts(lang, viewPermission.error)}</p>
+      </div>
+    );
+  }
+  const canManage = can(currentUser, "users.manage");
+
   const [list, depts] = await Promise.all([
     db
       .select({
@@ -25,6 +38,7 @@ export default async function UsersPage() {
         role: users.role,
         jobTitle: users.jobTitle,
         avatarColor: users.avatarColor,
+        active: users.active,
         createdAt: users.createdAt,
         deptName: departments.name,
         docs: sql<number>`CAST(count(${documents.id}) AS INTEGER)`,
@@ -45,6 +59,7 @@ export default async function UsersPage() {
     role: u.role,
     jobTitle: u.jobTitle,
     avatarColor: u.avatarColor,
+    active: u.active,
     deptName: u.deptName,
     docs: u.docs,
     joined: typeof u.createdAt === "string" ? u.createdAt : new Date(u.createdAt).toISOString(),
@@ -60,16 +75,18 @@ export default async function UsersPage() {
 
       <div className="grid grid-cols-1 gap-5 md:grid-cols-3 lg:gap-6 xl:grid-cols-4">
         <div className="md:col-span-2 xl:col-span-3">
-          <UsersPageClient rows={rows} departments={depts} currentUserId={currentUser?.id} />
+          <UsersPageClient rows={rows} departments={depts} currentUserId={currentUser!.id} canManage={canManage} />
         </div>
 
-        <Card className="h-fit p-5 shadow-card sm:p-6">
-          <h3 className="mb-4 flex items-center gap-2 text-sm font-bold text-foreground">
-            <span className="icon-tile h-8 w-8 rounded-xl"><Plus className="h-4 w-4" /></span>{ts(lang, "مستخدم جديد")}</h3>
-          <UserCreateForm departments={depts} />
-          <p className="mt-4 flex items-start gap-2 rounded-xl bg-muted/50 px-3 py-2.5 text-[11px] leading-relaxed text-muted-foreground">
-            <FileText className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" />{ts(lang, "الأدوار: مدير النظام (وصول كامل)، مشرف قسم (يدير قسمه)، موظف (وصول مقيد ويستثنى السري).")}</p>
-        </Card>
+        {canManage && (
+          <Card className="h-fit p-5 shadow-card sm:p-6">
+            <h3 className="mb-4 flex items-center gap-2 text-sm font-bold text-foreground">
+              <span className="icon-tile h-8 w-8 rounded-xl"><Plus className="h-4 w-4" /></span>{ts(lang, "مستخدم جديد")}</h3>
+            <UserCreateForm departments={depts} />
+            <p className="mt-4 flex items-start gap-2 rounded-xl bg-muted/50 px-3 py-2.5 text-[11px] leading-relaxed text-muted-foreground">
+              <FileText className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" />{ts(lang, "الأدوار: مدير النظام (وصول كامل)، مشرف قسم (يدير قسمه)، موظف (وصول مقيد ويستثنى السري).")}</p>
+          </Card>
+        )}
       </div>
     </div>
   );

@@ -13,12 +13,14 @@ export function PreviewStep({
   onBack,
   onImport,
   importing,
+  error,
 }: {
   headers: string[];
   rows: CsvRow[];
   onBack: () => void;
   onImport: (mapping: Record<string, string>) => Promise<void>;
   importing: boolean;
+  error: string | null;
 }) {
   useLang(); // re-render on language toggle
   const [mapping, setMapping] = useState<Record<string, string>>(() =>
@@ -124,6 +126,12 @@ export function PreviewStep({
           </div>
         )}
       </div>
+
+      {error && (
+        <p role="alert" className="rounded-xl border border-danger/30 bg-danger/10 px-3 py-2 text-sm text-danger">
+          {error}
+        </p>
+      )}
 
       {/* Actions */}
       <div className="toolbar justify-between">

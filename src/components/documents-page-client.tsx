@@ -1,7 +1,8 @@
 "use client";
 
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useCallback } from "react";
 import Link from "next/link";
+import * as Dialog from "@radix-ui/react-dialog";
 import {
   Download,
   FileSpreadsheet,
@@ -20,11 +21,13 @@ import {
   History,
   ShieldAlert,
   ExternalLink,
+  AlertCircle,
+  RotateCcw,
 } from "lucide-react";
 import { DocumentsGrid, type DocRow } from "@/components/grids/documents-grid";
 import { Popover, PopoverTrigger, PopoverContent } from "@/components/ui/popover";
 import { toast } from "sonner";
-import { STATUS_META, docTypeStyle, formatBytes, formatDate, cn } from "@/lib/format";
+import { STATUS_META, docTypeStyle, formatBytes, formatDate, formatNumber, cn } from "@/lib/format";
 import { t } from "@/lib/i18n";
 import { useLang } from "@/components/lang-provider";
 import { useRouter } from "next/navigation";
@@ -81,13 +84,53 @@ interface QuickPreviewSummary {
   }>;
 }
 
-export function DocumentsPageClient({ rows }: { rows: DocRow[] }) {
-  useLang(); // re-render on language toggle
+export function reconcileSelection(selected: ReadonlySet<number>, visibleIds: ReadonlySet<number>): Set<number> {
+  return new Set([...selected].filter((id) => visibleIds.has(id)));
+}
+
+export function toggleSelectedId(selected: ReadonlySet<number>, id: number): Set<number> {
+  const next = new Set(selected);
+  if (next.has(id)) next.delete(id);
+  else next.add(id);
+  return next;
+}
+
+export interface DocumentPagination {
+  page: number;
+  pageSize: number;
+  total: number;
+  totalPages: number;
+}
+
+export interface DocumentFilterCounts {
+  all: number;
+  active: number;
+  pending: number;
+  archived: number;
+  draft: number;
+  confidential: number;
+}
+
+/** Selection and instant search are deliberately scoped to this server page. */
+export function DocumentsPageClient({
+  rows,
+  pagination,
+  filterCounts,
+  activeFilter,
+}: {
+  rows: DocRow[];
+  pagination: DocumentPagination;
+  filterCounts: DocumentFilterCounts;
+  activeFilter: string;
+}) {
+  const { lang } = useLang();
   const router = useRouter();
-  const [selected, setSelected] = useState<DocRow[]>([]);
+  const [selectedIds, setSelectedIds] = useState<Set<number>>(() => new Set());
   const [busy, setBusy] = useState<string | null>(null);
   const [tags, setTags] = useState<TagItem[]>([]);
+  const [tagsLoading, setTagsLoading] = useState(true);
   const [tagsError, setTagsError] = useState(false);
+  const [tagsAttempt, setTagsAttempt] = useState(0);
   const [tagOpen, setTagOpen] = useState(false);
   const [statusOpen, setStatusOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -95,78 +138,108 @@ export function DocumentsPageClient({ rows }: { rows: DocRow[] }) {
   const [previewDoc, setPreviewDoc] = useState<DocRow | null>(null);
   const [previewData, setPreviewData] = useState<QuickPreviewSummary | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewError, setPreviewError] = useState<"permission" | "load" | null>(null);
+  const [previewAttempt, setPreviewAttempt] = useState(0);
 
   useEffect(() => {
-    let cancelled = false;
-    fetch("/api/tags")
-      .then((r) => {
-        if (!r.ok) throw new Error(`tags request failed: ${r.status}`);
-        return r.json();
+    const controller = new AbortController();
+    setTagsLoading(true);
+    setTagsError(false);
+    fetch("/api/tags", { signal: controller.signal })
+      .then((response) => {
+        if (!response.ok) throw new Error(`tags request failed: ${response.status}`);
+        return response.json();
       })
       .then((data) => {
-        if (!cancelled) setTags(data || []);
+        if (controller.signal.aborted) return;
+        if (!Array.isArray(data)) throw new Error("Invalid tags response");
+        setTags(data.filter((item): item is TagItem => (
+          item && typeof item.id === "number" && typeof item.name === "string" && typeof item.color === "string"
+        )));
+        setTagsLoading(false);
       })
-      .catch((e) => {
-        console.error("تعذّر تحميل الوسوم:", e);
-        if (!cancelled) setTagsError(true);
+      .catch(() => {
+        if (controller.signal.aborted) return;
+        setTags([]);
+        setTagsError(true);
+        setTagsLoading(false);
       });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+    return () => controller.abort();
+  }, [tagsAttempt]);
 
-  // Load summary details when Quick Preview Drawer opens
   useEffect(() => {
     if (!previewDoc) {
       setPreviewData(null);
+      setPreviewError(null);
+      setPreviewLoading(false);
       return;
     }
-    let cancelled = false;
-    setPreviewLoading(true);
-    fetch(`/api/documents/${previewDoc.id}/summary`)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data) => {
-        if (!cancelled && data?.ok) {
-          setPreviewData(data);
-        }
-      })
-      .catch(() => {})
-      .finally(() => {
-        if (!cancelled) setPreviewLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [previewDoc]);
 
-  const ids = selected.map((r) => r.id);
-  const [activeFilter, setActiveFilter] = useState<string>("all");
+    const controller = new AbortController();
+    setPreviewLoading(true);
+    setPreviewError(null);
+    setPreviewData(null);
+    fetch(`/api/documents/${previewDoc.id}/summary`, { signal: controller.signal })
+      .then(async (response) => {
+        if (!response.ok) {
+          const error = new Error(`Preview request failed: ${response.status}`) as Error & { status?: number };
+          error.status = response.status;
+          throw error;
+        }
+        const data = await response.json();
+        if (!data?.ok || !data.document || !Array.isArray(data.tags) || !Array.isArray(data.versions) || !Array.isArray(data.approvals)) {
+          throw new Error("Invalid preview response");
+        }
+        return data as QuickPreviewSummary;
+      })
+      .then((data) => {
+        if (!controller.signal.aborted) setPreviewData(data);
+      })
+      .catch((error) => {
+        if (controller.signal.aborted) return;
+        const status = (error as Error & { status?: number }).status;
+        setPreviewError(status === 401 || status === 403 ? "permission" : "load");
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setPreviewLoading(false);
+      });
+    return () => controller.abort();
+  }, [previewDoc, previewAttempt]);
+
+  const openPreview = useCallback((doc: DocRow) => {
+    setPreviewData(null);
+    setPreviewError(null);
+    setPreviewAttempt(0);
+    setPreviewDoc(doc);
+  }, []);
+  const closePreview = useCallback(() => setPreviewDoc(null), []);
+  const clearSelection = useCallback(() => setSelectedIds(new Set()), []);
+  const handleGridSelection = useCallback((selectedRows: DocRow[]) => {
+    setSelectedIds(new Set(selectedRows.map((row) => row.id)));
+  }, []);
   const [clientSearch, setClientSearch] = useState<string>("");
 
-  const counts = useMemo(() => {
-    let active = 0;
-    let pending = 0;
-    let archived = 0;
-    let draft = 0;
-    let confidential = 0;
-    for (const r of rows) {
-      if (r.status === "active") active++;
-      else if (r.status === "pending_review") pending++;
-      else if (r.status === "archived") archived++;
-      else if (r.status === "draft") draft++;
-      if (r.confidential) confidential++;
+  const navigate = useCallback((updates: Record<string, string | null>) => {
+    clearSelection();
+    const params = new URLSearchParams(window.location.search);
+    for (const [key, value] of Object.entries(updates)) {
+      if (value) params.set(key, value);
+      else params.delete(key);
     }
-    return { all: rows.length, active, pending, archived, draft, confidential };
-  }, [rows]);
+    const query = params.toString();
+    router.push(`${window.location.pathname}${query ? `?${query}` : ""}`);
+  }, [router, clearSelection]);
+
+  const selectQuickFilter = useCallback((filter: string) => {
+    navigate({
+      status: filter === "all" || filter === "confidential" ? null : filter,
+      confidential: filter === "confidential" ? "1" : null,
+      page: "1",
+    });
+  }, [navigate]);
 
   const filteredRows = useMemo(() => {
     return rows.filter((r) => {
-      if (activeFilter === "confidential") {
-        if (!r.confidential) return false;
-      } else if (activeFilter !== "all") {
-        if (r.status !== activeFilter) return false;
-      }
-
       if (clientSearch.trim()) {
         const q = clientSearch.toLowerCase().trim();
         const titleMatch = r.title.toLowerCase().includes(q);
@@ -178,14 +251,25 @@ export function DocumentsPageClient({ rows }: { rows: DocRow[] }) {
 
       return true;
     });
-  }, [rows, activeFilter, clientSearch]);
+  }, [rows, clientSearch]);
+
+  const visibleIds = useMemo(() => new Set(filteredRows.map((row) => row.id)), [filteredRows]);
+  useEffect(() => {
+    setSelectedIds((previous) => {
+      const next = reconcileSelection(previous, visibleIds);
+      return next.size === previous.size ? previous : next;
+    });
+  }, [visibleIds]);
+
+  const rowsById = useMemo(() => new Map(rows.map((row) => [row.id, row])), [rows]);
+  const selected = useMemo(() => [...selectedIds].flatMap((id) => {
+    const row = rowsById.get(id);
+    return row ? [row] : [];
+  }), [rowsById, selectedIds]);
+  const ids = useMemo(() => selected.map((row) => row.id), [selected]);
 
   function toggleCardSelection(row: DocRow) {
-    setSelected((prev) =>
-      prev.some((s) => s.id === row.id)
-        ? prev.filter((s) => s.id !== row.id)
-        : [...prev, row]
-    );
+    setSelectedIds((previous) => toggleSelectedId(previous, row.id));
   }
 
   async function handleBulkDownload() {
@@ -213,8 +297,8 @@ export function DocumentsPageClient({ rows }: { rows: DocRow[] }) {
       a.click();
       document.body.removeChild(a);
       setTimeout(() => URL.revokeObjectURL(url), 1000);
-      toast.success(t("تم تحميل {n} مستند بنجاح", { n: selected.length }));
-      setSelected([]);
+      toast.success(t("تم تحميل {n} مستند بنجاح", { n: formatNumber(selected.length, lang) }));
+      clearSelection();
     } catch (e) {
       toast.error(e instanceof Error ? t(e.message) : t("تعذّر التحميل المجمع"));
     } finally {
@@ -247,8 +331,8 @@ export function DocumentsPageClient({ rows }: { rows: DocRow[] }) {
       a.click();
       document.body.removeChild(a);
       setTimeout(() => URL.revokeObjectURL(url), 1000);
-      toast.success(t("تم تصدير {n} مستند مع كشف Excel", { n: selected.length }));
-      setSelected([]);
+      toast.success(t("تم تصدير {n} مستند مع كشف Excel", { n: formatNumber(selected.length, lang) }));
+      clearSelection();
     } catch (e) {
       toast.error(e instanceof Error ? t(e.message) : t("تعذّر التصدير مع الكشف"));
     } finally {
@@ -266,8 +350,8 @@ export function DocumentsPageClient({ rows }: { rows: DocRow[] }) {
         body: JSON.stringify({ action: "delete", ids }),
       });
       if (!res.ok) throw new Error(t((await res.json()).error || "فشل"));
-      toast.success(t("نقل {n} مستند إلى السلة", { n: ids.length }));
-      setSelected([]);
+      toast.success(t("نقل {n} مستند إلى السلة", { n: formatNumber(ids.length, lang) }));
+      clearSelection();
       setDeleteOpen(false);
       router.refresh();
     } catch (e) {
@@ -287,8 +371,8 @@ export function DocumentsPageClient({ rows }: { rows: DocRow[] }) {
         body: JSON.stringify({ action: "status", ids, status }),
       });
       if (!res.ok) throw new Error(t((await res.json()).error || "فشل"));
-      toast.success(t("تحديث حالة {n} مستند", { n: ids.length }));
-      setSelected([]);
+      toast.success(t("تحديث حالة {n} مستند", { n: formatNumber(ids.length, lang) }));
+      clearSelection();
       setStatusOpen(false);
       router.refresh();
     } catch (e) {
@@ -308,8 +392,8 @@ export function DocumentsPageClient({ rows }: { rows: DocRow[] }) {
         body: JSON.stringify({ action: "tag", ids, tagId }),
       });
       if (!res.ok) throw new Error(t((await res.json()).error || "فشل"));
-      toast.success(t("إضافة الوسم إلى {n} مستند", { n: ids.length }));
-      setSelected([]);
+      toast.success(t("إضافة الوسم إلى {n} مستند", { n: formatNumber(ids.length, lang) }));
+      clearSelection();
       setTagOpen(false);
       router.refresh();
     } catch (e) {
@@ -333,7 +417,10 @@ export function DocumentsPageClient({ rows }: { rows: DocRow[] }) {
           <span className="icon-tile h-7 w-7 bg-indigo-500/10 text-indigo-500 [&_svg]:h-3.5 [&_svg]:w-3.5">
             <ListChecks className="h-3.5 w-3.5" />
           </span>
-          {t("مستندات محددة: {n}", { n: selected.length })}
+          {t("مستندات محددة: {n}", { n: formatNumber(selected.length, lang) })}
+        </span>
+        <span className="text-[11px] text-muted-foreground">
+          {lang === "en" ? "Current filtered server page only" : "ضمن الصفحة الحالية المُصفّاة من الخادم فقط"}
         </span>
         <div className="flex flex-wrap items-center gap-1.5">
           {/* Tag Popover (downward with collisionPadding) */}
@@ -364,8 +451,15 @@ export function DocumentsPageClient({ rows }: { rows: DocRow[] }) {
                     {tag.name}
                   </button>
                 ))}
-                {tagsError ? (
-                  <p className="px-2.5 py-3 text-xs text-rose-500">{t("تعذّر تحميل الوسوم")}</p>
+                {tagsLoading ? (
+                  <output className="px-2.5 py-3 text-xs text-muted-foreground">{t("جارٍ التحميل...")}</output>
+                ) : tagsError ? (
+                  <div role="alert" className="px-2.5 py-3 text-xs text-danger">
+                    <p>{t("تعذّر تحميل الوسوم")}</p>
+                    <button type="button" onClick={() => setTagsAttempt((attempt) => attempt + 1)} className="mt-2 font-bold underline underline-offset-4">
+                      {t("إعادة المحاولة")}
+                    </button>
+                  </div>
                 ) : tags.length === 0 ? (
                   <p className="px-2.5 py-3 text-xs text-muted-foreground">{t("لا توجد وسوم")}</p>
                 ) : null}
@@ -416,7 +510,7 @@ export function DocumentsPageClient({ rows }: { rows: DocRow[] }) {
             </PopoverTrigger>
             <PopoverContent align="start" collisionPadding={12} className="w-56 p-3">
               <p className="text-xs text-foreground">
-                {t("نقل {n} مستند إلى سلة المحذوفات؟", { n: ids.length })}
+                {t("نقل {n} مستند إلى سلة المحذوفات؟", { n: formatNumber(ids.length, lang) })}
               </p>
               <div className="mt-2 flex gap-2">
                 <button
@@ -474,10 +568,11 @@ export function DocumentsPageClient({ rows }: { rows: DocRow[] }) {
 
       {/* Quick interactive filter chips, live search, and Table/Cards view toggle */}
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label={t("تصفية سريعة")}>
+        <fieldset className="flex flex-wrap items-center gap-1.5" aria-label={lang === "en" ? "Quick filters" : "تصفية سريعة"}>
           <button
             type="button"
-            onClick={() => setActiveFilter("all")}
+            onClick={() => selectQuickFilter("all")}
+            aria-pressed={activeFilter === "all"}
             className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition-all ${
               activeFilter === "all"
                 ? "bg-primary text-primary-foreground shadow-sm shadow-primary/25"
@@ -486,45 +581,48 @@ export function DocumentsPageClient({ rows }: { rows: DocRow[] }) {
           >
             <span>{t("الكل")}</span>
             <span className="tnum rounded-full bg-black/10 px-1.5 py-0.2 text-[10px] dark:bg-white/10">
-              {counts.all}
+              {filterCounts.all}
             </span>
           </button>
 
           <button
             type="button"
-            onClick={() => setActiveFilter("active")}
+            onClick={() => selectQuickFilter("active")}
+            aria-pressed={activeFilter === "active"}
             className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition-all ${
               activeFilter === "active"
-                ? "bg-emerald-600 text-white shadow-sm shadow-emerald-600/25"
+                ? "bg-emerald-800 text-white shadow-sm shadow-emerald-800/25"
                 : "border border-border bg-card text-muted-foreground hover:bg-muted hover:text-foreground"
             }`}
           >
             <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
             <span>{t("سارية")}</span>
             <span className="tnum rounded-full bg-black/10 px-1.5 py-0.2 text-[10px] dark:bg-white/10">
-              {counts.active}
+              {filterCounts.active}
             </span>
           </button>
 
           <button
             type="button"
-            onClick={() => setActiveFilter("pending_review")}
+            onClick={() => selectQuickFilter("pending_review")}
+            aria-pressed={activeFilter === "pending_review"}
             className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition-all ${
               activeFilter === "pending_review"
-                ? "bg-amber-600 text-white shadow-sm shadow-amber-600/25"
+                ? "bg-amber-800 text-white shadow-sm shadow-amber-800/25"
                 : "border border-border bg-card text-muted-foreground hover:bg-muted hover:text-foreground"
             }`}
           >
             <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
             <span>{t("قيد المراجعة")}</span>
             <span className="tnum rounded-full bg-black/10 px-1.5 py-0.2 text-[10px] dark:bg-white/10">
-              {counts.pending}
+              {filterCounts.pending}
             </span>
           </button>
 
           <button
             type="button"
-            onClick={() => setActiveFilter("archived")}
+            onClick={() => selectQuickFilter("archived")}
+            aria-pressed={activeFilter === "archived"}
             className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition-all ${
               activeFilter === "archived"
                 ? "bg-sky-600 text-white shadow-sm shadow-sky-600/25"
@@ -534,13 +632,14 @@ export function DocumentsPageClient({ rows }: { rows: DocRow[] }) {
             <span className="h-1.5 w-1.5 rounded-full bg-sky-500" />
             <span>{t("مؤرشفة")}</span>
             <span className="tnum rounded-full bg-black/10 px-1.5 py-0.2 text-[10px] dark:bg-white/10">
-              {counts.archived}
+              {filterCounts.archived}
             </span>
           </button>
 
           <button
             type="button"
-            onClick={() => setActiveFilter("draft")}
+            onClick={() => selectQuickFilter("draft")}
+            aria-pressed={activeFilter === "draft"}
             className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition-all ${
               activeFilter === "draft"
                 ? "bg-slate-700 text-white shadow-sm shadow-slate-700/25 dark:bg-slate-600"
@@ -550,13 +649,14 @@ export function DocumentsPageClient({ rows }: { rows: DocRow[] }) {
             <span className="h-1.5 w-1.5 rounded-full bg-slate-400" />
             <span>{t("مسودة")}</span>
             <span className="tnum rounded-full bg-black/10 px-1.5 py-0.2 text-[10px] dark:bg-white/10">
-              {counts.draft}
+              {filterCounts.draft}
             </span>
           </button>
 
           <button
             type="button"
-            onClick={() => setActiveFilter("confidential")}
+            onClick={() => selectQuickFilter("confidential")}
+            aria-pressed={activeFilter === "confidential"}
             className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition-all ${
               activeFilter === "confidential"
                 ? "bg-rose-600 text-white shadow-sm shadow-rose-600/25"
@@ -566,26 +666,28 @@ export function DocumentsPageClient({ rows }: { rows: DocRow[] }) {
             <Lock className="h-3 w-3" />
             <span>{t("سرية")}</span>
             <span className="tnum rounded-full bg-black/10 px-1.5 py-0.2 text-[10px] dark:bg-white/10">
-              {counts.confidential}
+              {filterCounts.confidential}
             </span>
           </button>
-        </div>
+        </fieldset>
 
         {/* Live instant search box + View Toggle (Table vs Grid Cards) */}
         <div className="flex flex-wrap items-center gap-2">
           <div className="relative w-56 sm:w-64">
             <Search className="pointer-events-none absolute start-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
             <input
-              type="text"
+              type="search"
+              aria-label={lang === "en" ? "Filter this page by title or number" : "فلترة الصفحة الحالية بالاسم أو الرقم..."}
               value={clientSearch}
               onChange={(e) => setClientSearch(e.target.value)}
-              placeholder={t("فلترة سريعة بالاسم أو الرقم...")}
+              placeholder={lang === "en" ? "Filter this page…" : "فلترة الصفحة الحالية..."}
               className="h-8.5 w-full rounded-xl border border-border bg-card ps-8 pe-7 text-xs text-foreground placeholder:text-muted-foreground focus:border-primary/50 focus:outline-none focus:ring-2 focus:ring-primary/20"
             />
             {clientSearch && (
               <button
                 type="button"
                 onClick={() => setClientSearch("")}
+                aria-label={t("مسح البحث")}
                 className="absolute end-2 top-1/2 -translate-y-1/2 text-muted-foreground transition hover:text-foreground"
               >
                 <X className="h-3.5 w-3.5" />
@@ -593,14 +695,14 @@ export function DocumentsPageClient({ rows }: { rows: DocRow[] }) {
             )}
           </div>
 
-          <div
+          <fieldset
             className="inline-flex items-center rounded-xl border border-border bg-card p-0.5 shadow-sm"
-            role="group"
             aria-label={t("طريقة العرض")}
           >
             <button
               type="button"
               onClick={() => setViewMode("table")}
+              aria-pressed={viewMode === "table"}
               title={t("عرض الجدول")}
               aria-label={t("عرض الجدول")}
               className={cn(
@@ -616,6 +718,7 @@ export function DocumentsPageClient({ rows }: { rows: DocRow[] }) {
             <button
               type="button"
               onClick={() => setViewMode("cards")}
+              aria-pressed={viewMode === "cards"}
               title={t("عرض البطاقات الشبكية")}
               aria-label={t("عرض البطاقات الشبكية")}
               className={cn(
@@ -628,10 +731,12 @@ export function DocumentsPageClient({ rows }: { rows: DocRow[] }) {
               <LayoutGrid className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">{t("بطاقات")}</span>
             </button>
-          </div>
+          </fieldset>
 
           <div className="tnum text-[11px] font-medium text-muted-foreground whitespace-nowrap">
-            {t("عرض {shown} من {all}", { shown: filteredRows.length, all: rows.length })}
+            {lang === "en"
+              ? `${formatNumber(filteredRows.length, lang)} shown on this page · ${formatNumber(pagination.total, lang)} total matches`
+              : `${formatNumber(filteredRows.length, lang)} في هذه الصفحة · ${formatNumber(pagination.total, lang)} نتيجة إجمالاً`}
           </div>
         </div>
       </div>
@@ -641,15 +746,45 @@ export function DocumentsPageClient({ rows }: { rows: DocRow[] }) {
         <div className="documents-grid-area relative min-h-[200px]">
           <DocumentsGrid
             rows={filteredRows}
-            onSelectionChange={setSelected}
-            onQuickPreview={setPreviewDoc}
+            onSelectionChange={handleGridSelection}
+            onQuickPreview={openPreview}
           />
         </div>
       ) : (
         <div className="grid-auto-fit-md flex-1 overflow-y-auto pb-4">
-          {filteredRows.map((doc) => {
+          {filteredRows.length === 0 ? (
+            <div className="col-span-full flex min-h-72 flex-col items-center justify-center px-6 py-14 text-center">
+              <span className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-primary/10 text-primary">
+                {rows.length === 0 ? <FileText className="h-6 w-6" aria-hidden /> : <Search className="h-6 w-6" aria-hidden />}
+              </span>
+              <h2 className="text-base font-bold text-foreground">
+                {rows.length === 0 ? t("لا مستندات بعد") : t("لا توجد نتائج")}
+              </h2>
+              <p className="mt-2 max-w-md text-sm leading-6 text-muted-foreground">
+                {rows.length === 0
+                  ? t("لا توجد مستندات متاحة لك حالياً")
+                  : (lang === "en" ? "Clear the page search or status filter to see matching documents again." : "امسح بحث الصفحة أو فلتر الحالة لعرض المستندات المطابقة مجدداً.")}
+              </p>
+              {rows.length === 0 ? (
+                <Link href="/upload" className="mt-5 inline-flex h-10 items-center rounded-xl bg-primary px-4 text-sm font-bold text-primary-foreground shadow-sm transition hover:bg-primary/90">
+                  {t("رفع مستند")}
+                </Link>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setClientSearch("");
+                    selectQuickFilter("all");
+                  }}
+                  className="mt-5 inline-flex h-10 items-center rounded-xl border border-border bg-card px-4 text-sm font-semibold text-foreground shadow-sm transition hover:bg-muted"
+                >
+                  {t("إزالة الكل")}
+                </button>
+              )}
+            </div>
+          ) : filteredRows.map((doc) => {
             const st = STATUS_META[doc.status] ?? STATUS_META.active;
-            const isSelected = selected.some((s) => s.id === doc.id);
+            const isSelected = selectedIds.has(doc.id);
             return (
               <div
                 key={doc.id}
@@ -722,12 +857,12 @@ export function DocumentsPageClient({ rows }: { rows: DocRow[] }) {
 
                 <div className="mt-4 flex items-center justify-between border-t border-border/60 pt-3 text-[11px] text-muted-foreground">
                   <span className="tnum">
-                    {formatBytes(doc.fileSize)} · {formatDate(doc.date)}
+                    {formatBytes(doc.fileSize, lang)} · {formatDate(doc.date, lang)}
                   </span>
                   <div className="flex items-center gap-1">
                     <button
                       type="button"
-                      onClick={() => setPreviewDoc(doc)}
+                      onClick={() => openPreview(doc)}
                       className="inline-flex items-center gap-1 rounded-lg bg-muted px-2.5 py-1 text-xs font-semibold text-foreground transition hover:bg-primary/10 hover:text-primary"
                     >
                       <Eye className="h-3.5 w-3.5" />
@@ -741,38 +876,78 @@ export function DocumentsPageClient({ rows }: { rows: DocRow[] }) {
         </div>
       )}
 
-      {/* Quick Preview Side Drawer */}
-      {previewDoc && (
-        <>
-          <div
-            className="fixed inset-0 z-40 animate-fadein bg-slate-950/40 backdrop-blur-xs"
-            onClick={() => setPreviewDoc(null)}
-          />
-          <aside
-            role="dialog"
-            aria-label={t("معاينة سريعة للمستند")}
-            className="surface-dialog fixed inset-y-0 end-0 z-50 flex w-full max-w-md flex-col border-s border-border bg-card shadow-2xl animate-fadein"
+      <nav
+        aria-label={lang === "en" ? "Document pages" : "صفحات المستندات"}
+        className="mt-4 flex shrink-0 flex-wrap items-center justify-between gap-3 rounded-2xl border border-border bg-card px-4 py-3 text-xs shadow-sm"
+        data-page={pagination.page}
+        data-page-size={pagination.pageSize}
+        data-total={pagination.total}
+        data-total-pages={pagination.totalPages}
+      >
+        <span className="tnum text-muted-foreground">
+          {lang === "en"
+            ? `Page ${pagination.page} of ${pagination.totalPages} · ${pagination.total} records`
+            : `الصفحة ${formatNumber(pagination.page, lang)} من ${formatNumber(pagination.totalPages, lang)} · ${formatNumber(pagination.total, lang)} مستند`}
+        </span>
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="flex items-center gap-1.5 text-muted-foreground">
+            <span>{lang === "en" ? "Page size" : "حجم الصفحة"}</span>
+            <select
+              value={pagination.pageSize}
+              onChange={(event) => navigate({ pageSize: event.target.value, page: "1" })}
+              className="h-8 rounded-lg border border-border bg-card px-2 text-xs text-foreground"
+            >
+              {[...new Set([25, 50, 100, pagination.pageSize])].sort((a, b) => a - b).map((size) => (
+                <option key={size} value={size}>{size}</option>
+              ))}
+            </select>
+          </label>
+          <button
+            type="button"
+            disabled={pagination.page <= 1}
+            onClick={() => navigate({ page: String(pagination.page - 1) })}
+            className="h-8 rounded-lg border border-border px-3 font-semibold text-foreground transition hover:bg-muted disabled:cursor-not-allowed disabled:opacity-40"
           >
+            {lang === "en" ? "Previous" : t("السابق")}
+          </button>
+          <button
+            type="button"
+            disabled={pagination.page >= pagination.totalPages}
+            onClick={() => navigate({ page: String(pagination.page + 1) })}
+            className="h-8 rounded-lg border border-border px-3 font-semibold text-foreground transition hover:bg-muted disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            {lang === "en" ? "Next" : t("التالي")}
+          </button>
+        </div>
+      </nav>
+
+      {/* Quick Preview Side Drawer */}
+      <Dialog.Root open={previewDoc !== null} onOpenChange={(open) => { if (!open) closePreview(); }}>
+        {previewDoc && (
+          <Dialog.Portal>
+            <Dialog.Overlay className="fixed inset-0 z-40 animate-fadein bg-slate-950/40 backdrop-blur-xs" />
+            <Dialog.Content
+              className="surface-dialog fixed inset-y-0 end-0 z-50 flex w-full max-w-md flex-col border-s border-border bg-card shadow-2xl animate-fadein focus:outline-none"
+            >
             <div className="flex items-center justify-between gap-3 border-b border-border px-5 py-4">
               <div className="flex min-w-0 items-center gap-2.5">
                 <span className="icon-tile h-9 w-9 bg-primary/10 text-primary">
                   <FileText className="h-4 w-4" />
                 </span>
                 <div className="min-w-0">
-                  <h3 className="truncate text-sm font-bold text-foreground">{previewDoc.title}</h3>
-                  <p className="text-[11px] text-muted-foreground">
-                    {previewDoc.docNumber || t("بدون رقم مرجعي")} · {formatBytes(previewDoc.fileSize)}
-                  </p>
+                  <Dialog.Title className="truncate text-sm font-bold text-foreground">{previewDoc.title}</Dialog.Title>
+                  <Dialog.Description className="text-[11px] text-muted-foreground">
+                    {previewDoc.docNumber || t("بدون رقم مرجعي")} · {formatBytes(previewDoc.fileSize, lang)}
+                  </Dialog.Description>
                 </div>
               </div>
-              <button
+              <Dialog.Close
                 type="button"
-                onClick={() => setPreviewDoc(null)}
                 aria-label={t("إغلاق")}
                 className="rounded-xl p-1.5 text-muted-foreground transition hover:bg-muted hover:text-foreground"
               >
                 <X className="h-4 w-4" />
-              </button>
+              </Dialog.Close>
             </div>
 
             <div className="flex-1 space-y-5 overflow-y-auto p-5">
@@ -781,11 +956,33 @@ export function DocumentsPageClient({ rows }: { rows: DocRow[] }) {
                   <Loader2 className="me-2 h-4 w-4 animate-spin text-primary" />
                   {t("جاري تحميل تفاصيل المستند...")}
                 </div>
+              ) : previewError ? (
+                <div role="alert" className="flex h-full min-h-64 flex-col items-center justify-center px-5 text-center">
+                  <span className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-danger/10 text-danger">
+                    <AlertCircle className="h-6 w-6" aria-hidden />
+                  </span>
+                  <h3 className="text-sm font-bold text-foreground">
+                    {previewError === "permission" ? t("لا تملك صلاحية الوصول") : t("تعذّر تحميل تفاصيل المستند")}
+                  </h3>
+                  <p className="mt-2 max-w-sm text-xs leading-6 text-muted-foreground">
+                    {previewError === "permission"
+                      ? (lang === "en" ? "Your current session cannot open this summary. Sign in again or ask an administrator for access." : "لا تستطيع الجلسة الحالية فتح هذا الملخص. سجّل الدخول مجدداً أو اطلب الوصول من المسؤول.")
+                      : t("حدث خطأ أثناء تحميل هذه الصفحة. قد يكون المستند محذوفاً أو أن المشكلة مؤقتة.")}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setPreviewAttempt((attempt) => attempt + 1)}
+                    className="mt-5 inline-flex h-9 items-center gap-2 rounded-xl border border-border bg-card px-4 text-xs font-bold text-foreground shadow-sm transition hover:bg-muted"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" aria-hidden />
+                    {t("إعادة المحاولة")}
+                  </button>
+                </div>
               ) : previewData ? (
                 <>
                   {/* Metadata summary */}
                   <div className="rounded-2xl border border-border bg-muted/40 p-4 text-xs">
-                    <div className="mb-2 font-bold text-foreground">{t("البيانات الوصفية")}</div>
+                    <div className="mb-2 font-bold text-foreground">{lang === "en" ? "Metadata" : "البيانات الوصفية"}</div>
                     <dl className="grid grid-cols-2 gap-2.5">
                       <div>
                         <dt className="text-muted-foreground">{t("القسم")}</dt>
@@ -801,15 +998,15 @@ export function DocumentsPageClient({ rows }: { rows: DocRow[] }) {
                       </div>
                       <div>
                         <dt className="text-muted-foreground">{t("الإصدار الحالي")}</dt>
-                        <dd className="tnum font-semibold text-foreground">v{previewData.document.version}</dd>
+                        <dd className="tnum font-semibold text-foreground">v{formatNumber(previewData.document.version, lang)}</dd>
                       </div>
                       <div>
-                        <dt className="text-muted-foreground">{t("رفعه")}</dt>
+                        <dt className="text-muted-foreground">{lang === "en" ? "Uploaded by" : "رفعه"}</dt>
                         <dd className="font-semibold text-foreground">{previewData.document.uploaderName || "—"}</dd>
                       </div>
                       <div>
                         <dt className="text-muted-foreground">{t("تاريخ المستند")}</dt>
-                        <dd className="tnum font-semibold text-foreground">{previewData.document.docDate || formatDate(previewData.document.createdAt)}</dd>
+                        <dd className="tnum font-semibold text-foreground">{previewData.document.docDate ? formatDate(previewData.document.docDate, lang) : formatDate(previewData.document.createdAt, lang)}</dd>
                       </div>
                     </dl>
                     {previewData.document.description && (
@@ -846,7 +1043,7 @@ export function DocumentsPageClient({ rows }: { rows: DocRow[] }) {
                   <div>
                     <div className="mb-2 flex items-center gap-1.5 text-xs font-bold text-foreground">
                       <History className="h-3.5 w-3.5 text-primary" />
-                      {t("سجل الإصدارات")} ({previewData.versions.length})
+                      {t("سجل الإصدارات")} ({formatNumber(previewData.versions.length, lang)})
                     </div>
                     <div className="space-y-2">
                       {previewData.versions.map((ver) => (
@@ -856,14 +1053,14 @@ export function DocumentsPageClient({ rows }: { rows: DocRow[] }) {
                         >
                           <div className="min-w-0">
                             <div className="font-semibold text-foreground">
-                              v{ver.version} — {ver.note || ver.originalName}
+                              v{formatNumber(ver.version, lang)} — {ver.note || ver.originalName}
                             </div>
                             <div className="text-[11px] text-muted-foreground">
-                              {ver.uploaderName || "—"} · {formatDate(ver.createdAt)}
+                              {ver.uploaderName || "—"} · {formatDate(ver.createdAt, lang)}
                             </div>
                           </div>
                           <span className="tnum shrink-0 text-[11px] text-muted-foreground">
-                            {formatBytes(ver.fileSize)}
+                            {formatBytes(ver.fileSize, lang)}
                           </span>
                         </div>
                       ))}
@@ -874,7 +1071,7 @@ export function DocumentsPageClient({ rows }: { rows: DocRow[] }) {
                   <div>
                     <div className="mb-2 flex items-center gap-1.5 text-xs font-bold text-foreground">
                       <ShieldAlert className="h-3.5 w-3.5 text-primary" />
-                      {t("مسار الاعتمادات")} ({previewData.approvals.length})
+                      {t("مسار الاعتمادات")} ({formatNumber(previewData.approvals.length, lang)})
                     </div>
                     {previewData.approvals.length === 0 ? (
                       <p className="text-xs text-muted-foreground">{t("لا توجد طلبات اعتماد مسجلة")}</p>
@@ -921,9 +1118,10 @@ export function DocumentsPageClient({ rows }: { rows: DocRow[] }) {
                 {t("تنزيل")}
               </a>
             </div>
-          </aside>
-        </>
-      )}
+            </Dialog.Content>
+          </Dialog.Portal>
+        )}
+        </Dialog.Root>
     </div>
   );
 }
@@ -947,23 +1145,24 @@ export function CsvExportButton() {
       if (typeof window !== "undefined") {
         const currentSp = new URLSearchParams(window.location.search);
         for (const [k, v] of currentSp.entries()) {
-          if (v && k !== "type") {
+          if (v && k !== "page" && k !== "pageSize") {
             params.set(k === "type" ? "docType" : k, v);
           }
         }
         const form = e.currentTarget.closest("form");
         if (form) {
           const fd = new FormData(form);
-          const qVal = String(fd.get("q") || "").trim();
-          const statusVal = String(fd.get("status") || "").trim();
-          const deptVal = String(fd.get("dept") || "").trim();
-          const typeVal = String(fd.get("type") || "").trim();
-          const folderVal = String(fd.get("folder") || "").trim();
-          if (qVal) params.set("q", qVal);
-          if (statusVal) params.set("status", statusVal);
-          if (deptVal) params.set("dept", deptVal);
-          if (typeVal) params.set("docType", typeVal);
-          if (folderVal) params.set("folder", folderVal);
+          const formFilters = [
+            ["q", String(fd.get("q") || "").trim()],
+            ["status", String(fd.get("status") || "").trim()],
+            ["dept", String(fd.get("dept") || "").trim()],
+            ["docType", String(fd.get("type") || "").trim()],
+            ["folder", String(fd.get("folder") || "").trim()],
+          ] as const;
+          for (const [key, value] of formFilters) {
+            if (value) params.set(key, value);
+            else params.delete(key);
+          }
         }
       }
 

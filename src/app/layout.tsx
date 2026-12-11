@@ -24,14 +24,8 @@ const plexArabic = IBM_Plex_Sans_Arabic({
   variable: "--font-plex-arabic",
 });
 
-// Applied before first paint to avoid a flash of the wrong theme.
-// Day mode is the product default: only an explicit stored 'dark' opts into
-// the dark theme — the OS preference is intentionally ignored.
-const themeInit = `(function(){try{var t=localStorage.getItem('theme');if(t==='dark'){document.documentElement.classList.add('dark');}}catch(e){console.error('[theme-init]',e)}})();`;
-
-// Applied before first paint to avoid a flash of the wrong language/direction.
-// Defaults to Arabic (ar/rtl) — the SSR default in <html lang="ar" dir="rtl">.
-const langInit = `(function(){try{var l=localStorage.getItem('lang');if(l==='en'){document.documentElement.lang='en';document.documentElement.dir='ltr';}}catch(e){console.error('[lang-init]',e)}})();`;
+// Preserve all three preferences before first paint; system follows the OS.
+const themeInit = `(function(){try{var t=localStorage.getItem('theme');if(t!=='light'&&t!=='dark'&&t!=='system')t='light';var d=t==='dark'||(t==='system'&&window.matchMedia('(prefers-color-scheme: dark)').matches);document.documentElement.classList.toggle('dark',d);document.documentElement.dataset.theme=t;}catch(e){console.error('[theme-init]',e)}})();`;
 
 export async function generateMetadata(): Promise<Metadata> {
   const lang = await getServerLang();
@@ -68,10 +62,9 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
     <html lang={serverLang} dir={serverLang === "ar" ? "rtl" : "ltr"} className={`${cairo.variable} ${plexArabic.variable}`} suppressHydrationWarning>
       <head>
         <Script id="theme-init" strategy="beforeInteractive">{themeInit}</Script>
-        <Script id="lang-init" strategy="beforeInteractive">{langInit}</Script>
       </head>
       <body className="bg-background text-foreground antialiased">
-        <LangProvider>
+        <LangProvider initialLang={serverLang}>
           <ElectronTitleBar />
           {currentUser ? (
             <Shell

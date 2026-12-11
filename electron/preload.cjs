@@ -1,7 +1,8 @@
 "use strict";
 /*
- * Minimal, sandboxed preload. Exposes ONLY window controls to the renderer —
- * no Node, no fs, no shell access. The renderer cannot reach anything else.
+ * Minimal, sandboxed preload: window controls and one remembered-username
+ * operation. There is no key parameter, arbitrary ciphertext decryption,
+ * password bridge, Node/fs/shell access or other general-purpose IPC surface.
  */
 const { contextBridge, ipcRenderer } = require("electron");
 
@@ -19,17 +20,13 @@ contextBridge.exposeInMainWorld("edmsShell", {
 });
 
 /*
- * Remembered-credential bridge.
- *
- * The renderer never sees a key and never touches the filesystem: it hands a
- * value to the main process, which encrypts it with `safeStorage` (the OS
- * keychain — DPAPI / Keychain / libsecret) and stores the ciphertext in userData
- * with owner-only permissions. A renderer-side XSS can therefore read only the
- * encrypted blob, never the password. See src/lib/credential-store.ts for the
- * browser-side fallback and its (weaker) threat model.
+ * safeStorage protects the fixed username record at rest. It is not an XSS
+ * boundary for plaintext secrets, so the renderer can never request a password
+ * or choose another key to decrypt. Main-process IPC independently enforces the
+ * exact EDMS main-frame origin, fixed record and size limits.
  */
 contextBridge.exposeInMainWorld("edmsSecure", {
-  setSecret: (key, value) => ipcRenderer.invoke("secure:set", key, value),
-  getSecret: (key) => ipcRenderer.invoke("secure:get", key),
-  deleteSecret: (key) => ipcRenderer.invoke("secure:delete", key),
+  setUsername: (value) => ipcRenderer.invoke("secure:username:set", value),
+  getUsername: () => ipcRenderer.invoke("secure:username:get"),
+  deleteUsername: () => ipcRenderer.invoke("secure:username:delete"),
 });

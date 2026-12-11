@@ -7,6 +7,7 @@ import { cn } from "@/lib/format";
 
 interface CameraPanelProps {
   cameraActive: boolean;
+  cameraStarting: boolean;
   scanning: boolean;
   scanError: string;
   videoRef: React.RefObject<HTMLVideoElement | null>;
@@ -34,6 +35,7 @@ const BTN_GHOST =
 
 export function CameraPanel({
   cameraActive,
+  cameraStarting,
   scanning,
   scanError,
   videoRef,
@@ -57,14 +59,16 @@ export function CameraPanel({
               "inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ring-1 ring-inset",
               cameraActive
                 ? "bg-emerald-500/10 text-emerald-600 ring-emerald-500/25 dark:text-emerald-400"
-                : "bg-muted text-muted-foreground ring-border",
+                : cameraStarting
+                  ? "bg-amber-500/10 text-amber-700 ring-amber-500/25 dark:text-amber-400"
+                  : "bg-muted text-muted-foreground ring-border",
             )}
           >
-            <span className={cn("h-1.5 w-1.5 rounded-full", cameraActive ? "animate-pulse bg-emerald-500" : "bg-muted-foreground/50")} />
-            {cameraActive ? t("الكاميرا نشطة") : t("الكاميرا متوقفة")}
+            <span className={cn("h-1.5 w-1.5 rounded-full", cameraActive ? "animate-pulse bg-emerald-500" : cameraStarting ? "animate-pulse bg-amber-500" : "bg-muted-foreground/50")} />
+            {cameraActive ? t("الكاميرا نشطة") : cameraStarting ? t("جارٍ تشغيل الكاميرا") : t("الكاميرا متوقفة")}
           </span>
         </h3>
-        {cameraActive && (
+        {(cameraActive || cameraStarting) && (
           <button
             type="button"
             onClick={onStopCamera}
@@ -77,17 +81,17 @@ export function CameraPanel({
         )}
       </div>
 
-      {cameraActive ? (
-        <>
-          <div className="relative overflow-hidden rounded-xl bg-black ring-1 ring-inset ring-black/20">
-            <video
-              ref={videoRef}
-              autoPlay
-              playsInline
-              aria-label={t("معاينة الكاميرا الحية")}
-              className="h-[300px] w-full bg-black object-cover"
-            />
-            {/* Viewfinder corner guides (decorative) */}
+      {/* The hidden video stays mounted so acquisition can attach and await it. */}
+      <div className={cn("relative overflow-hidden rounded-xl bg-black ring-1 ring-inset ring-black/20", !cameraActive && "hidden")}>
+        <video
+          ref={videoRef}
+          autoPlay
+          muted
+          playsInline
+          aria-label={t("معاينة الكاميرا الحية")}
+          className="h-[300px] w-full bg-black object-cover"
+        />
+        {/* Viewfinder corner guides (decorative) */}
             <span aria-hidden className="pointer-events-none absolute inset-3">
               <i className="absolute start-0 top-0 h-6 w-6 rounded-tl-lg border-s-2 border-t-2 border-white/80" />
               <i className="absolute end-0 top-0 h-6 w-6 rounded-tr-lg border-e-2 border-t-2 border-white/80" />
@@ -96,13 +100,16 @@ export function CameraPanel({
             </span>
             <span className="absolute bottom-3 start-1/2 -translate-x-1/2 rtl:translate-x-1/2 rounded-full bg-black/60 px-3 py-1 text-[11px] font-medium text-white backdrop-blur">{t("وجّه المستند داخل الإطار ثم اضغط التقاط")}</span>
           </div>
-          <canvas ref={canvasRef} className="hidden" />
+      <canvas ref={canvasRef} className="hidden" />
+
+      {cameraActive ? (
+        <>
           <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
-            <button type="button" onClick={onCapture} disabled={scanning} className={BTN_PRIMARY}>
+            <button type="button" onClick={onCapture} disabled={scanning || cameraStarting} className={BTN_PRIMARY}>
               {scanning ? <Loader2 className="h-4 w-4 animate-spin" /> : <Camera className="h-4 w-4" />}
               {t("التقاط صورة")}
             </button>
-            <button type="button" onClick={onToggleFacing} className={BTN_GHOST} aria-label={t("تبديل الكاميرا")}>
+            <button type="button" onClick={onToggleFacing} disabled={cameraStarting} className={BTN_GHOST} aria-label={t("تبديل الكاميرا")}>
               <RotateCw className="h-4 w-4" />{t("تبديل الكاميرا")}</button>
             <button
               type="button"
@@ -126,8 +133,9 @@ export function CameraPanel({
           <p className="relative max-w-sm text-sm font-medium text-foreground">{t("جاهز للمسح — اختر مصدر الصفحات")}</p>
           <p className="relative max-w-sm text-xs leading-5 text-muted-foreground">{t("امسح صفحة تلو الأخرى — تتجمع الصفحات في القائمة بالترتيب، ويمكنك إعادة ترتيبها قبل الإيداع")}</p>
           <div className="relative mt-1 flex flex-wrap items-center justify-center gap-2.5">
-            <button type="button" onClick={onStartScan} className={BTN_PRIMARY}>
-              <Camera className="h-4 w-4" />{t("تشغيل الكاميرا")}</button>
+            <button type="button" onClick={onStartScan} disabled={cameraStarting} className={BTN_PRIMARY}>
+              {cameraStarting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Camera className="h-4 w-4" />}
+              {cameraStarting ? t("جارٍ تشغيل الكاميرا...") : t("تشغيل الكاميرا")}</button>
             <button
               type="button"
               onClick={onOpenMultiScan}
@@ -140,9 +148,10 @@ export function CameraPanel({
               {t("محاكاة مسح")}
             </button>
           </div>
-          {scanning && (
+          {(scanning || cameraStarting) && (
             <p role="status" className="relative inline-flex items-center gap-2 text-xs font-medium text-muted-foreground">
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />{t("جارٍ جلب صورة المحاكاة...")}</p>
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              {cameraStarting ? t("جارٍ انتظار أول إطار من الكاميرا...") : t("جارٍ جلب صورة المحاكاة...")}</p>
           )}
         </div>
       )}

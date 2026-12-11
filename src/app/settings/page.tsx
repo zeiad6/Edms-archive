@@ -10,6 +10,7 @@ import {
   Layers,
   Code2,
 } from "lucide-react";
+import { notFound } from "next/navigation";
 import { DONATE_URL } from "@/components/brand-marks";
 import { db } from "@/db";
 import { documents, users, departments, folders } from "@/db/schema";
@@ -20,7 +21,7 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { AppearanceSettings } from "@/components/appearance-settings";
 import { BackupRestoreCard } from "@/components/settings/backup-restore-card";
 import { SystemUpgradeCard } from "@/components/settings/system-upgrade-card";
-import { getCurrentUser } from "@/lib/server";
+import { documentVisibilityPredicate, getCurrentUser } from "@/lib/server";
 import { can } from "@/lib/permissions";
 import { formatBytes } from "@/lib/format";
 import { ts } from "@/lib/i18n";
@@ -49,14 +50,16 @@ const STACK = [
 export default async function SettingsPage() {
   const lang = await getServerLang();
   const user = await getCurrentUser();
-  const isAdmin = !!user && can(user, "settings.manage");
+  if (!user || !can(user, "settings.view")) notFound();
+  const isAdmin = can(user, "settings.manage");
+  const visibility = documentVisibilityPredicate(user);
 
   const [docRow, userRow, deptRow, folderRow, sizeRow, schemaVersion, snapshots, integrity] = await Promise.all([
-    db.select({ c: count() }).from(documents),
+    db.select({ c: count() }).from(documents).where(visibility),
     db.select({ c: count() }).from(users),
     db.select({ c: count() }).from(departments),
     db.select({ c: count() }).from(folders),
-    db.select({ size: sql<string>`coalesce(sum(${documents.fileSize}), 0)` }).from(documents),
+    db.select({ size: sql<string>`coalesce(sum(${documents.fileSize}), 0)` }).from(documents).where(visibility),
     isAdmin ? getSchemaUserVersion() : Promise.resolve(TARGET_SCHEMA_VERSION),
     isAdmin ? listPreUpgradeSnapshots() : Promise.resolve([]),
     isAdmin

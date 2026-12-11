@@ -62,8 +62,11 @@ prod-server*.log
 tsconfig.tsbuildinfo
 
 
-# Playwright MCP test artifacts
+# Playwright test artifacts
 .playwright-mcp/
+playwright-report/
+test-results/
+.e2e-data/
 
 # Never ignore README web images (logo + screenshots)
 !public/**/*.png

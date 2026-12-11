@@ -6,6 +6,8 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { randomBytes } from "node:crypto";
+import AdmZip from "adm-zip";
 import { NextRequest } from "next/server";
 
 // ───────────────────────────────────────────────────────────────────────────
@@ -81,6 +83,20 @@ function zipEntryNames(buf: Buffer): string[] {
     offset += 46 + nameLen + buf.readUInt16LE(offset + 30) + buf.readUInt16LE(offset + 32);
   }
   return names;
+}
+
+async function within<T>(promise: Promise<T>, milliseconds: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`stream timed out after ${milliseconds}ms`)), milliseconds);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 function makeRequest(body: unknown): NextRequest {
@@ -213,6 +229,65 @@ describe("POST /api/documents/export-selected", () => {
           action: "document.export-selected",
         }),
       );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("finalizes a 1 MiB incompressible payload without waiting on an unconsumed PassThrough", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "edms-export-large-"));
+    try {
+      const payload = randomBytes(1024 * 1024);
+      const file = join(dir, "large.bin");
+      writeFileSync(file, payload);
+      state.docs = [docFixture({ id: 9, storageKey: file, originalName: "large.bin", fileName: "large.bin" })];
+
+      const response = await within(POST(makeRequest({ ids: [9] })), 5_000);
+      expect(response.status).toBe(200);
+      const archive = new AdmZip(Buffer.from(await within(response.arrayBuffer(), 15_000)));
+      expect(archive.readFile("documents/large.bin")).toEqual(payload);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("returns the ZIP response without awaiting finalization of an unconsumed, larger-than-buffer archive", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "edms-export-noawait-"));
+    try {
+      // Incompressible and larger than the combined PassThrough + archiver
+      // buffers, so awaiting finalize() before returning would deadlock here.
+      const payload = randomBytes(8 * 1024 * 1024);
+      const file = join(dir, "big.bin");
+      writeFileSync(file, payload);
+      state.docs = [docFixture({ id: 7, storageKey: file, originalName: "big.bin", fileName: "big.bin" })];
+
+      // The response body is deliberately not consumed before this resolves.
+      const response = await within(POST(makeRequest({ ids: [7] })), 5_000);
+      expect(response.status).toBe(200);
+      expect(response.headers.get("content-type")).toBe("application/zip");
+
+      const archive = new AdmZip(Buffer.from(await within(response.arrayBuffer(), 30_000)));
+      expect(archive.readFile("documents/big.bin")).toEqual(payload);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("stops the archive when the consumer disconnects before reading the response", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "edms-export-abort-"));
+    try {
+      const file = join(dir, "small.bin");
+      writeFileSync(file, Buffer.from("export-abort"));
+      state.docs = [docFixture({ id: 8, storageKey: file, originalName: "small.bin", fileName: "small.bin" })];
+
+      const response = await within(POST(makeRequest({ ids: [8] })), 5_000);
+      expect(response.status).toBe(200);
+      const body = response.body;
+      if (!body) throw new Error("ZIP response body missing");
+
+      // Cancelling the unread body closes the underlying PassThrough, which is
+      // the exact path that must abort the archive instead of leaving it queued.
+      await within(body.cancel(), 5_000);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

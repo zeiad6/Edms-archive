@@ -34,8 +34,8 @@ export function SearchEmptyState({ onNavigate }: { onNavigate: (path: string) =>
                 <Icon className="h-4 w-4" />
               </span>
               <span className="min-w-0">
-                <span className="block truncate text-sm font-medium text-foreground">{d.title}</span>
-                <span className="block truncate text-xs text-muted-foreground">{d.description}</span>
+                <span className="block truncate text-sm font-medium text-foreground">{t(d.title)}</span>
+                <span className="block truncate text-xs text-muted-foreground">{t(d.description)}</span>
               </span>
             </button>
           );

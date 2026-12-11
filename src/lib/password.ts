@@ -11,17 +11,16 @@ import crypto from "crypto";
  * never throws on Node's default 32 MiB cap.
  */
 
-export const DEFAULT_PASSWORD = "12345678";
-
 /**
- * Password handed to a freshly seeded account: the single administrator
- * (`admin`) starts on {@link DEFAULT_PASSWORD}. The seed always arms
- * `must_change_password = 1`, and every login route (form, picker, mobile
- * pairing) refuses a session until the operator picks a personal password,
- * so the published constant is only good for that one forced change.
+ * Generate a cryptographically random, single-account bootstrap password.
+ *
+ * Bootstrap passwords are never shared between accounts and are never logged.
+ * The plaintext is written only to the owner-only bootstrap credential file;
+ * the database receives the normal salted scrypt hash. Base64url avoids shell
+ * and JSON escaping while 32 random bytes provide 256 bits of entropy.
  */
-export function seedPassword(): { password: string; disclose: boolean } {
-  return { password: DEFAULT_PASSWORD, disclose: false };
+export function generateOneTimePassword(): string {
+  return crypto.randomBytes(32).toString("base64url");
 }
 
 /**

@@ -7,8 +7,8 @@ import {
   folders,
   docTypes,
 } from "@/db/schema";
-import { eq, desc, sql, and, isNull, or } from "drizzle-orm";
-import { getCurrentUser } from "@/lib/server";
+import { eq, desc, sql, and, or } from "drizzle-orm";
+import { documentVisibilityPredicate, getCurrentUser } from "@/lib/server";
 import { can } from "@/lib/permissions";
 import { sanitizeLikeQuery } from "@/lib/format";
 
@@ -51,6 +51,7 @@ export async function GET(request: NextRequest) {
     return new NextResponse("غير مصرّح", { status: 403 });
   }
 
+  const visibility = documentVisibilityPredicate(user);
   const type = request.nextUrl.searchParams.get("type") || "depts";
 
   /* ── Departments ────────────────────────────── */
@@ -63,6 +64,7 @@ export async function GET(request: NextRequest) {
       })
       .from(documents)
       .leftJoin(departments, eq(documents.departmentId, departments.id))
+      .where(visibility)
       .groupBy(documents.departmentId)
       .orderBy(desc(sql`count(*)`));
 
@@ -93,6 +95,7 @@ export async function GET(request: NextRequest) {
       })
       .from(documents)
       .leftJoin(users, eq(documents.uploadedById, users.id))
+      .where(visibility)
       .groupBy(documents.uploadedById)
       .orderBy(desc(sql`count(*)`));
 
@@ -126,7 +129,7 @@ export async function GET(request: NextRequest) {
         size: sql<number>`coalesce(sum(${documents.fileSize}),0)`,
       })
       .from(documents)
-      .where(sql`${documents.docType} IS NOT NULL`)
+      .where(and(visibility, sql`${documents.docType} IS NOT NULL`))
       .groupBy(documents.docType)
       .orderBy(desc(sql`count(*)`));
 
@@ -154,6 +157,7 @@ export async function GET(request: NextRequest) {
         size: sql<number>`coalesce(sum(${documents.fileSize}),0)`,
       })
       .from(documents)
+      .where(visibility)
       .groupBy(documents.status)
       .orderBy(desc(sql`count(*)`));
 
@@ -185,7 +189,7 @@ export async function GET(request: NextRequest) {
       .from(documents)
       .leftJoin(folders, eq(documents.folderId, folders.id))
       .leftJoin(departments, eq(folders.departmentId, departments.id))
-      .where(sql`${documents.folderId} IS NOT NULL`)
+      .where(and(visibility, sql`${documents.folderId} IS NOT NULL`))
       .groupBy(documents.folderId)
       .orderBy(desc(sql`count(*)`));
 
@@ -214,7 +218,7 @@ export async function GET(request: NextRequest) {
     const folderFilter = sp.get("folder") ? Number(sp.get("folder")) : null;
     const confidentialFilter = sp.get("confidential") === "1";
 
-    const conds = [isNull(documents.deletedAt)];
+    const conds = [visibility];
     if (q) {
       const like = sanitizeLikeQuery(q);
       conds.push(
@@ -242,18 +246,6 @@ export async function GET(request: NextRequest) {
     if (confidentialFilter) {
       conds.push(eq(documents.confidential, 1));
     }
-    if (user.role !== "admin") {
-      conds.push(
-        or(
-          eq(documents.departmentId, user.departmentId ?? -1),
-          eq(documents.uploadedById, user.id)
-        )!
-      );
-      if (user.role === "staff") {
-        conds.push(eq(documents.confidential, 0));
-      }
-    }
-
     const rows = await db
       .select({
         id: documents.id,

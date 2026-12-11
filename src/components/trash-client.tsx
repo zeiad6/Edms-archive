@@ -3,7 +3,8 @@ import { t as tr } from "@/lib/i18n";
 import { useLang } from "@/components/lang-provider";
 
 import { useState, useMemo } from "react";
-import { Trash2, RotateCcw, AlertTriangle, FileText, Download, Trash, Search, X } from "lucide-react";
+import Link from "next/link";
+import { Trash2, RotateCcw, AlertTriangle, FileText, Trash, Search, X } from "lucide-react";
 import { Card } from "@/components/ui";
 import { EmptyState } from "@/components/empty-state";
 import { formatBytes, formatDate } from "@/lib/format";
@@ -24,18 +25,26 @@ interface DeletedDoc {
 export default function TrashClient({
   deletedDocs,
   totalCount,
+  totalSize: providedTotalSize,
   docTypes,
+  currentPage = 1,
+  totalPages = 1,
+  canPurge = true,
 }: {
   deletedDocs: DeletedDoc[];
   totalCount: number;
+  totalSize?: number;
   docTypes: string[];
+  currentPage?: number;
+  totalPages?: number;
+  canPurge?: boolean;
 }) {
   useLang(); // re-render on language toggle
   const [search, setSearch] = useState("");
   const [typeFilter, setTypeFilter] = useState("");
 
-  // Total size is stable per list — compute once, not on every render.
-  const totalSize = useMemo(() => deletedDocs.reduce((s, d) => s + d.fileSize, 0), [deletedDocs]);
+  const pageSize = useMemo(() => deletedDocs.reduce((s, d) => s + d.fileSize, 0), [deletedDocs]);
+  const totalSize = providedTotalSize ?? pageSize;
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -77,28 +86,30 @@ export default function TrashClient({
             </div>
           </div>
         </Card>
-        <Card className="card-interactive p-4 sm:p-5">
-          <form action={emptyTrash}>
-            <button
-              type="submit"
-              disabled={totalCount === 0}
-              className="flex w-full items-center gap-3 rounded-xl disabled:opacity-40"
-              onClick={(e) => {
-                if (!confirm(tr("تفريغ سلة المحذوفات بالكامل؟ ({n} مستند) لا يمكن التراجع.", { n: totalCount }))) {
-                  e.preventDefault();
-                }
-              }}
-            >
-              <div className="icon-tile bg-rose-600 text-white shadow-md shadow-rose-600/30">
-                <AlertTriangle className="h-5 w-5" />
-              </div>
-              <div className="text-start">
-                <div className="text-sm font-bold text-foreground">{tr("تفريغ السلة")}</div>
-                <div className="text-xs text-muted-foreground">{tr("حذف {n} مستند نهائياً", { n: totalCount })}</div>
-              </div>
-            </button>
-          </form>
-        </Card>
+        {canPurge && (
+          <Card className="card-interactive p-4 sm:p-5">
+            <form action={emptyTrash}>
+              <button
+                type="submit"
+                disabled={totalCount === 0}
+                className="flex w-full items-center gap-3 rounded-xl disabled:opacity-40"
+                onClick={(e) => {
+                  if (!confirm(tr("تفريغ سلة المحذوفات بالكامل؟ ({n} مستند) لا يمكن التراجع.", { n: totalCount }))) {
+                    e.preventDefault();
+                  }
+                }}
+              >
+                <div className="icon-tile bg-rose-600 text-white shadow-md shadow-rose-600/30">
+                  <AlertTriangle className="h-5 w-5" />
+                </div>
+                <div className="text-start">
+                  <div className="text-sm font-bold text-foreground">{tr("تفريغ السلة")}</div>
+                  <div className="text-xs text-muted-foreground">{tr("حذف {n} مستند نهائياً", { n: totalCount })}</div>
+                </div>
+              </button>
+            </form>
+          </Card>
+        )}
       </div>
 
       {/* Search + filter bar */}
@@ -140,7 +151,7 @@ export default function TrashClient({
         )}
         {(search || typeFilter) && (
           <span className="tnum text-xs text-muted-foreground">
-            {tr("{a} من {b}", { a: filtered.length, b: totalCount })}
+            {tr("{a} من {b}", { a: filtered.length, b: deletedDocs.length })}
           </span>
         )}
       </div>
@@ -188,14 +199,6 @@ export default function TrashClient({
                   >
                     <RotateCcw className="h-3.5 w-3.5" />{tr("استعادة")}</button>
                 </form>
-                <a
-                  href={`/api/documents/${doc.id}/file?download=1`}
-                  aria-label={tr("تنزيل")}
-                  title={tr("تنزيل")}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-border bg-card px-3 py-2 text-xs font-medium text-foreground shadow-soft transition hover:bg-muted"
-                >
-                  <Download className="h-3.5 w-3.5" />
-                </a>
                 <form action={forceDeleteDocument.bind(null, doc.id)}>
                   <button
                     type="submit"
@@ -210,6 +213,30 @@ export default function TrashClient({
             </Card>
           ))}
         </div>
+      )}
+
+      {totalPages > 1 && (
+        <nav className="flex items-center justify-center gap-3" aria-label={tr("ترقيم صفحات السلة")}>
+          {currentPage > 1 ? (
+            <Link
+              href={`/trash?page=${currentPage - 1}`}
+              className="rounded-xl border border-border bg-card px-4 py-2 text-xs font-medium text-foreground shadow-soft hover:bg-muted"
+            >
+              {tr("السابق")}
+            </Link>
+          ) : <span className="px-4 py-2 text-xs text-muted-foreground">{tr("السابق")}</span>}
+          <span className="tnum text-xs text-muted-foreground">
+            {tr("صفحة {current} من {total}", { current: currentPage, total: totalPages })}
+          </span>
+          {currentPage < totalPages ? (
+            <Link
+              href={`/trash?page=${currentPage + 1}`}
+              className="rounded-xl border border-border bg-card px-4 py-2 text-xs font-medium text-foreground shadow-soft hover:bg-muted"
+            >
+              {tr("التالي")}
+            </Link>
+          ) : <span className="px-4 py-2 text-xs text-muted-foreground">{tr("التالي")}</span>}
+        </nav>
       )}
     </div>
   );

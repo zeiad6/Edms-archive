@@ -6,6 +6,7 @@ export interface UserRow {
   role: string;
   jobTitle: string | null;
   avatarColor: string;
+  active: number;
   deptName: string | null;
   docs: number;
   joined: string;

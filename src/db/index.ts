@@ -2,20 +2,13 @@ import { drizzle } from "drizzle-orm/libsql";
 import { createClient } from "@libsql/client";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
+import { resolveDatabaseFilePath, resolveDatabaseUrl } from "@/lib/runtime-paths";
 import * as schema from "./schema";
 
-export const databaseUrl =
-  process.env.DATABASE_URL ||
-  (process.env.EDMS_DATA_DIR
-    ? `file:${process.env.EDMS_DATA_DIR.replace(/\\/g, "/")}/edms.db`
-    : "file:./data/edms.db");
+export const databaseUrl = resolveDatabaseUrl();
 
 if (databaseUrl.startsWith("file:") && !databaseUrl.startsWith("file::memory:")) {
-  try {
-    mkdirSync(path.dirname(path.resolve(databaseUrl.slice("file:".length))), { recursive: true });
-  } catch {
-    /* ignore read-only / virtual paths */
-  }
+  mkdirSync(path.dirname(resolveDatabaseFilePath(databaseUrl)), { recursive: true });
 }
 
 export const client = createClient({
@@ -23,16 +16,13 @@ export const client = createClient({
 });
 
 // How long a write waits for another process holding the SQLite lock (a
-// backup/restore, an external sqlite3 shell) before failing with
-// SQLITE_BUSY. The SQLite default is 0: fail immediately.
+// backup/restore, an external sqlite3 shell) before failing with SQLITE_BUSY.
 const BUSY_TIMEOUT_MS = 5000;
 
 /**
- * Settings SQLite does not store in the database file: every new connection
- * starts with foreign_keys OFF and busy_timeout 0, so they belong next to the
- * connection, not in the seed/DDL path. `journal_mode` is persisted in the
- * file, but re-issuing it keeps a database restored from a non-WAL source
- * (older backup, sqlite3 .dump) in WAL mode before the first write.
+ * Settings SQLite does not store in the database file belong on every shared
+ * connection, before seeding or transactions. journal_mode is persisted but is
+ * re-issued so an older restored database enters WAL mode before its first write.
  */
 const CONNECTION_PRAGMAS = [
   "PRAGMA journal_mode = WAL;",
@@ -41,29 +31,53 @@ const CONNECTION_PRAGMAS = [
   "PRAGMA synchronous = NORMAL;",
 ] as const;
 
-/**
- * Apply the connection settings to the shared connection. Safe to call again
- * after a transaction. A failure is logged, never thrown: a read-only or
- * exotic database must not stop the app from booting, and every caller
- * already tolerates a missing feature (FKs off is the SQLite default).
- */
-export async function applyConnectionPragmas(): Promise<void> {
-  for (const pragma of CONNECTION_PRAGMAS) {
-    try {
-      await client.execute(pragma);
-    } catch (err) {
-      console.error(`[db] ${pragma} failed:`, err);
-    }
+function firstValue(row: unknown): unknown {
+  if (!row || typeof row !== "object") return undefined;
+  return Object.values(row)[0];
+}
+
+async function verifyConnectionPragmas(): Promise<void> {
+  const [journal, foreignKeys, busyTimeout, synchronous] = await Promise.all([
+    client.execute("PRAGMA journal_mode"),
+    client.execute("PRAGMA foreign_keys"),
+    client.execute("PRAGMA busy_timeout"),
+    client.execute("PRAGMA synchronous"),
+  ]);
+  const actual = {
+    journalMode: String(firstValue(journal.rows[0]) ?? "").toLowerCase(),
+    foreignKeys: Number(firstValue(foreignKeys.rows[0])),
+    busyTimeout: Number(firstValue(busyTimeout.rows[0])),
+    synchronous: Number(firstValue(synchronous.rows[0])),
+  };
+  if (
+    actual.journalMode !== "wal" ||
+    actual.foreignKeys !== 1 ||
+    actual.busyTimeout !== BUSY_TIMEOUT_MS ||
+    actual.synchronous !== 1
+  ) {
+    throw new Error(`Required SQLite connection invariants are not active: ${JSON.stringify(actual)}`);
   }
 }
 
 /**
- * Resolves once the shared connection is configured. The work starts at module
- * evaluation — libsql's local client runs each PRAGMA synchronously on the
- * connection before returning, so no query can slip in between — and `dbReady`
- * exists for the code that must not proceed on an unconfigured connection:
- * boot seeding, maintenance jobs, and tests.
+ * Apply and verify required settings. Any failure rejects dbReady: running with
+ * foreign keys disabled or a zero busy timeout is not a supported degraded mode.
  */
+export async function applyConnectionPragmas(): Promise<void> {
+  try {
+    for (const pragma of CONNECTION_PRAGMAS) {
+      await client.execute(pragma);
+    }
+    await verifyConnectionPragmas();
+  } catch (error) {
+    throw new Error(
+      `Unable to configure required SQLite PRAGMAs: ${error instanceof Error ? error.message : String(error)}`,
+      { cause: error },
+    );
+  }
+}
+
+/** Boot seeding, maintenance jobs and tests must await this before DB work. */
 export const dbReady: Promise<void> = applyConnectionPragmas();
 
 export const db = drizzle(client, { schema });

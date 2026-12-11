@@ -33,6 +33,7 @@ export interface SpotlightTableToolbarProps {
  * the 21st `shadcn/data-table` demo toolbar pattern (filter input + columns
  * menu + selection count + prev/next). Original markup, repo tokens
  * (.toolbar / .input-base / .section-card / shadow-soft), logical props only.
+ * Currently not routed; kept as an opt-in composition rather than a fake control.
  */
 export function SpotlightTableToolbar({
   searchValue,
@@ -83,7 +84,7 @@ export function SpotlightTableToolbar({
           ) : null}
         </div>
 
-        {columns.length > 0 ? (
+        {columns.length > 0 && onToggleColumn ? (
           <div className="relative shrink-0">
             <button
               type="button"

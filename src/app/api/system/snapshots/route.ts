@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createReadStream, existsSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { constants, copyFileSync, createReadStream, existsSync, lstatSync, mkdirSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { getCurrentUser, logAudit } from "@/lib/server";
@@ -14,12 +14,22 @@ import {
   resolveDataPaths,
   verifyDatabaseIntegrity,
 } from "@/lib/upgrade-engine";
-import { isValidSqliteFormat } from "@/app/api/restore/route";
+import { validateSqliteDatabaseFile } from "@/lib/sqlite-validation";
+import {
+  assertNoPendingRestore,
+  buildRestorePendingManifest,
+  createRestoreStaging,
+  discardRestoreStaging,
+  PendingRestoreError,
+  publishRestorePendingManifest,
+  restoreManifestPath,
+} from "@/lib/runtime-paths";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
 const SAFE_SNAPSHOT_NAME = /^edms-pre-v[a-zA-Z0-9._-]+\.db$/;
+const RESTART_INSTRUCTIONS = "تم تجهيز اللقطة فقط ولم تُعدّل قاعدة البيانات الحية أو ملفات WAL/SHM. أوقف خادم EDMS وأعد تشغيل التطبيق ليطبّق Electron العملية المجهزة.";
 
 export async function GET(request: NextRequest) {
   const user = await getCurrentUser();
@@ -69,11 +79,11 @@ export async function GET(request: NextRequest) {
     integrityOk: integrity.integrityOk,
     foreignKeyViolations: integrity.foreignKeyViolations,
     recordedApp,
-    snapshots: snapshots.map((s) => ({
-      name: s.name,
-      size: s.size,
-      createdAt: s.createdAt,
-      version: s.version,
+    snapshots: snapshots.map((snapshot) => ({
+      name: snapshot.name,
+      size: snapshot.size,
+      createdAt: snapshot.createdAt,
+      version: snapshot.version,
     })),
   });
 }
@@ -84,7 +94,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ ok: false, error: "غير مصرح" }, { status: 403 });
   }
 
-  let body: { action?: string; name?: string } = {};
+  let body: { action?: string; name?: string };
   try {
     body = await request.json();
   } catch {
@@ -92,28 +102,36 @@ export async function POST(request: NextRequest) {
   }
 
   if (body.action === "create") {
-    const snapPath = await createPreUpgradeSnapshot(APP_VERSION);
-    if (!snapPath) {
-      return NextResponse.json({ ok: false, error: "تعذّر إنشاء لقطة احتياطية" }, { status: 500 });
+    try {
+      const snapshotPath = await createPreUpgradeSnapshot(APP_VERSION);
+      if (!snapshotPath) {
+        return NextResponse.json({ ok: false, error: "تعذّر إنشاء لقطة احتياطية" }, { status: 500 });
+      }
+      await logAudit({
+        userId: user.id,
+        userName: user.name,
+        action: "system.snapshot_create",
+        entityType: "system",
+        details: `إنشاء لقطة ترقية احتياطية: ${path.basename(snapshotPath)}`,
+      });
+      const snapshots = await listPreUpgradeSnapshots();
+      return NextResponse.json({
+        ok: true,
+        created: path.basename(snapshotPath),
+        snapshots: snapshots.map((snapshot) => ({
+          name: snapshot.name,
+          size: snapshot.size,
+          createdAt: snapshot.createdAt,
+          version: snapshot.version,
+        })),
+      });
+    } catch (error) {
+      console.error("[snapshots] create failed", error);
+      return NextResponse.json(
+        { ok: false, error: "فشل VACUUM INTO أو التحقق من اللقطة؛ لم يتم استخدام نسخة خام" },
+        { status: 500 },
+      );
     }
-    await logAudit({
-      userId: user.id,
-      userName: user.name,
-      action: "system.snapshot_create",
-      entityType: "system",
-      details: `إنشاء لقطة ترقية احتياطية: ${path.basename(snapPath)}`,
-    });
-    const snapshots = await listPreUpgradeSnapshots();
-    return NextResponse.json({
-      ok: true,
-      created: path.basename(snapPath),
-      snapshots: snapshots.map((s) => ({
-        name: s.name,
-        size: s.size,
-        createdAt: s.createdAt,
-        version: s.version,
-      })),
-    });
   }
 
   if (body.action === "restore") {
@@ -123,51 +141,99 @@ export async function POST(request: NextRequest) {
     }
     const { dataDir, backupsDir } = resolveDataPaths();
     const targetPath = path.join(backupsDir, name);
-    if (!existsSync(targetPath)) {
-      return NextResponse.json({ ok: false, error: "ملف اللقطة غير موجود" }, { status: 404 });
+    if (!existsSync(targetPath) || !lstatSync(targetPath).isFile() || lstatSync(targetPath).isSymbolicLink()) {
+      return NextResponse.json({ ok: false, error: "ملف اللقطة غير موجود أو غير آمن" }, { status: 404 });
     }
 
-    const bytes = readFileSync(targetPath);
-    if (!isValidSqliteFormat(bytes)) {
-      return NextResponse.json({ ok: false, error: "ملف اللقطة ليس قاعدة بيانات SQLite 3 صالحة" }, { status: 400 });
+    try {
+      assertNoPendingRestore(dataDir);
+    } catch (error) {
+      if (error instanceof PendingRestoreError) {
+        return NextResponse.json(
+          { ok: false, error: "توجد عملية استعادة مجدولة بالفعل؛ لم يتم استبدالها" },
+          { status: 409 },
+        );
+      }
+      throw error;
     }
 
-    // Create a safety snapshot before staging the restore
-    await createPreUpgradeSnapshot("before-snapshot-restore").catch(() => null);
+    try {
+      const safetySnapshot = await createPreUpgradeSnapshot("before-snapshot-restore");
+      if (!safetySnapshot) throw new Error("No live database was available for a safety snapshot");
+    } catch (error) {
+      console.error("[snapshots] safety snapshot failed", error);
+      return NextResponse.json(
+        { ok: false, error: "فشل إنشاء لقطة الأمان الموثقة؛ لم تبدأ الاستعادة" },
+        { status: 500 },
+      );
+    }
 
-    // Clear stale WAL/SHM and stage edms.db.pending for next boot
-    rmSync(path.join(dataDir, "edms.db.pending-wal"), { force: true });
-    rmSync(path.join(dataDir, "edms.db.pending-shm"), { force: true });
-    rmSync(path.join(dataDir, "edms.db-wal"), { force: true });
-    rmSync(path.join(dataDir, "edms.db-shm"), { force: true });
-    writeFileSync(path.join(dataDir, "edms.db.pending"), bytes);
-    writeFileSync(
-      path.join(dataDir, "restore-pending.json"),
-      JSON.stringify(
+    let stagingDir: string | null = null;
+    let manifestPublished = false;
+    try {
+      const operation = createRestoreStaging(dataDir);
+      stagingDir = operation.stagingDir;
+      const databaseDir = path.join(stagingDir, "database");
+      mkdirSync(databaseDir, { recursive: true });
+      const pendingDb = path.join(databaseDir, "edms.db");
+      copyFileSync(targetPath, pendingDb, constants.COPYFILE_EXCL);
+      const legacyWal = `${targetPath}-wal`;
+      if (existsSync(legacyWal)) {
+        if (!lstatSync(legacyWal).isFile() || lstatSync(legacyWal).isSymbolicLink()) {
+          throw new Error("Snapshot WAL is not a regular file");
+        }
+        copyFileSync(legacyWal, `${pendingDb}-wal`, constants.COPYFILE_EXCL);
+      }
+      // SHM is transient and is intentionally never copied. SQLite rebuilds it
+      // while validating the staged main+WAL generation.
+      await validateSqliteDatabaseFile(pendingDb, TARGET_SCHEMA_VERSION);
+
+      const pending = buildRestorePendingManifest({
+        dataDir,
+        operationId: operation.operationId,
+        stagingDir,
+        parts: ["database"],
+        pendingDb: true,
+      });
+      publishRestorePendingManifest(dataDir, pending);
+      manifestPublished = true;
+
+      await logAudit({
+        userId: user.id,
+        userName: user.name,
+        action: "system.snapshot_restore",
+        entityType: "system",
+        details: `تجهيز استعادة لقطة تتطلب إعادة تشغيل: ${name}`,
+      });
+
+      return NextResponse.json({
+        ok: true,
+        applied: [],
+        pendingRestart: true,
+        restartRequired: true,
+        restartInstructions: RESTART_INSTRUCTIONS,
+        scheduled: name,
+        operationId: operation.operationId,
+      });
+    } catch (error) {
+      if (manifestPublished) rmSync(restoreManifestPath(dataDir), { force: true });
+      if (stagingDir) discardRestoreStaging(dataDir, stagingDir);
+      console.error("[snapshots] staging failed", error);
+      if (error instanceof PendingRestoreError) {
+        return NextResponse.json(
+          { ok: false, error: "توجد عملية استعادة مجدولة بالفعل؛ لم يتم استبدالها" },
+          { status: 409 },
+        );
+      }
+      return NextResponse.json(
         {
-          parts: ["database"],
-          configPath: null,
-          pendingDb: dataDir,
-          fromSnapshot: name,
+          ok: false,
+          error: `لم تجتز اللقطة التجهيز أو التحقق: ${error instanceof Error ? error.message : String(error)}`,
+          applied: [],
         },
-        null,
-        2,
-      ),
-    );
-
-    await logAudit({
-      userId: user.id,
-      userName: user.name,
-      action: "system.snapshot_restore",
-      entityType: "system",
-      details: `جدولة استعادة لقطة ترقية: ${name}`,
-    });
-
-    return NextResponse.json({
-      ok: true,
-      pendingRestart: true,
-      restored: name,
-    });
+        { status: 400 },
+      );
+    }
   }
 
   return NextResponse.json({ ok: false, error: "إجراء غير مدعوم" }, { status: 400 });

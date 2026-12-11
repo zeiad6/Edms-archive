@@ -1,35 +1,52 @@
-# Security Policy — EDMS
+# Security policy
+
+EDMS Archive handles confidential documents, credentials, approvals, audit history, and desktop privileges. Data integrity and backward-compatible security fixes take precedence over release speed.
 
 ## Supported versions
 
-| Version | Supported |
-| ------- | --------- |
-| 1.x     | ✅        |
+Security fixes are developed against `main` and the active modernization branch. The latest published version is not automatically considered verified against new advisories; consult the current GitHub Actions security run and release notes rather than historical audit documents.
+
+The current `docs/SECURITY_AUDIT.md` records the baseline findings and remediation requirements. `SECURITY_CHECK.md` is a historical v1.0.1 report and is not current assurance.
 
 ## Reporting a vulnerability
 
-Open a **private** security advisory on GitHub (Security → Advisories) or contact the
-maintainers. Please include steps to reproduce, impacted routes, and any logs.
-Do **not** open public issues for vulnerabilities. Aim to respond within 7 days.
+Do not open a public issue containing exploit details, secrets, personal data, or confidential documents. Contact the maintainer through the repository owner's listed contact channel or GitHub private vulnerability reporting if enabled.
 
-## Final audit (v1.0.0, 2026-09-04) — summary
+Include:
 
-| Area | Result |
-| ---- | ------ |
-| Authentication | HMAC-SHA256 signed `edms_uid` cookie (`httpOnly`, `SameSite=Strict`); fail-fast without `AUTH_SECRET`; no default secret |
-| Brute force | In-memory guard: 8 failures / account / 10 min (`src/lib/login-throttle.ts`); failures-only counting |
-| Password pastes | `sanitizePastedPassword` strips RTL/whitespace copy artifacts before verification |
-| Authorization | RBAC + per-document checks on every API route and page; covered by `critical-guards` tests |
-| SQL injection | All user input via drizzle parameterized templates; LIKE wildcards escaped (`sanitizeLikeQuery` + `ESCAPE '\'`) |
-| XSS | No `dangerouslySetInnerHTML` in app code; mermaid runs `securityLevel: "strict"` + DOMPurify re-sanitize; SVG/Office forced to download |
-| File serving | `resolveKey` rejects path traversal; per-type `Content-Disposition`/CSP; RBAC + audit on every view/download |
-| Uploads | Extension allowlist, 50 MB cap, server-derived MIME (never trust `file.type`) |
-| Secrets in repo | Verified: no passwords, tokens, API keys, or personal data tracked (`.env`, `data/`, `storage/`, logs ignored) |
-| npm audit | 3 transitive advisories (js-yaml, nanoid, mermaid) — **not reachable** with attacker input (no direct use; mermaid input is developer-authored + sanitized). Run `npm audit fix` when the registry is reachable; CI `security-scan` tracks regressions |
+- Affected release/commit and deployment type (web or Electron).
+- Reproduction steps and expected/actual security impact without real secrets or production data.
+- Relevant sanitized logs, request shapes, and environment details.
+- Any proposed mitigation and compatibility concerns.
 
-## Deployment notes
+The maintainer should acknowledge triage, assess severity/reachability, develop a fix with regression tests, coordinate disclosure, and publish only after the mandatory cloud security and compatibility gates pass. Do not run credential attacks, destructive payloads, or denial-of-service tests against production systems.
 
-- Single-process only (SQLite file DB): run **one** Node process; the login throttle is in-memory by design.
-- Serve behind TLS (Nginx/Caddy). The demo cookie uses `secure: false` for plain-HTTP
-  development — set it to `true` when terminating TLS (see `src/lib/session.ts`).
-- Back up `data/edms.db` + `storage/` with the server stopped.
+## Current security model
+
+- scrypt password hashes with unique salts and timing-safe verification.
+- Unique one-time bootstrap credentials stored owner-only; no public account directory or shared default password.
+- HMAC-signed random session IDs backed by server-side expiry/revocation and active-user checks. Password reset/change and deactivation revoke sessions; impersonation retains the real actor.
+- Department/role/confidentiality enforcement on server routes and document visibility, with active-account checks.
+- Local filesystem documents served through authorized streaming routes, file signature/SVG validation, traversal/ZIP limits, and active-content download restrictions.
+- Electron context isolation, disabled Node integration, packaged sandbox, exact-origin loopback token, main-frame IPC validation, restricted external HTTPS destinations, and username-only remembered storage.
+- `AUTH_SECRET` persisted per installation and not regenerated during ordinary upgrades.
+
+Security behavior must be verified by tests; comments and documentation alone are not evidence.
+
+## CI and supply chain
+
+The security workflow runs production/full-tree npm audits, history/current-tree secret scanning with SARIF, CodeQL for JavaScript/Actions, PR dependency review, SBOM generation, and license policy checks. Actions and external tools/models are pinned; release artifacts include SHA-256 sums and build provenance.
+
+Never expose actual secrets in logs, SARIF/artifacts, screenshots, SBOMs, release notes, or issue reports. Secret scans do not perform remote verification of discovered credentials. A clean scan is not proof that every dependency or workflow is safe.
+
+Stable releases require Authenticode signing and expected publisher thumbprint verification. Checksums alone do not establish publisher identity. If signing is unavailable, publication remains blocked rather than presenting an unsigned installer as verified.
+
+## Data safety
+
+Migrations require verified snapshots and integrity/FK checks, transactional DDL/data changes, and exact legacy-fixture compatibility evidence. Live WAL/SHM files are never deleted by an HTTP handler. Restores use staged validation and an offline recovery journal rather than copying over an open SQLite connection.
+
+See `docs/UPGRADE_COMPATIBILITY.md`, `docs/BACKUP_AND_RESTORE.md`, and `docs/DATABASE_MIGRATIONS.md` for the operational protocol and any unverified paths.
+
+## Dependency risk acceptance
+
+No `npm audit fix --force` or hidden production-only exemption is permitted for shipped desktop/build tooling. Any intentionally retained advisory needs affected path, reachability, compensating control, owner, and review/expiry date. NSIS-unused optional packaging paths must not be confused with runtime dependencies, but they are still inventoried and reported rather than deleted from the audit.

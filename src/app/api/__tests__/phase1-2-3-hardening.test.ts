@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, it, expect, vi, beforeAll, afterAll } from "vitest";
 import { NextRequest } from "next/server";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -35,6 +35,39 @@ beforeAll(async () => {
   vi.stubEnv("EDMS_STORAGE_DIR", storageDir);
   const { ensureSeeded } = await import("@/lib/seed");
   await ensureSeeded();
+
+  // This suite must not depend on demo content. Insert deterministic PDF/SVG
+  // documents and their real storage files so the range and FTS checks are
+  // exercised against known fixtures.
+  const { db } = await import("@/db");
+  const { documents, users } = await import("@/db/schema");
+  const [adminUser] = await db.select().from(users).limit(1);
+  mkdirSync(path.join(storageDir, "fixtures"), { recursive: true });
+  writeFileSync(path.join(storageDir, "fixtures", "sample.pdf"), Buffer.from("%PDF-1.7\nfixture"));
+  writeFileSync(path.join(storageDir, "fixtures", "sample.svg"), "<svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"1\" height=\"1\" /></svg>");
+  await db.insert(documents).values([
+    {
+      title: "الهيكل التنظيمي",
+      contentText: "الهيكل التنظيمي",
+      storageKey: "fixtures/sample.pdf",
+      originalName: "sample.pdf",
+      fileName: "sample.pdf",
+      mimeType: "application/pdf",
+      fileSize: 16,
+      uploadedById: adminUser.id,
+      departmentId: adminUser.departmentId,
+    },
+    {
+      title: "SVG fixture",
+      storageKey: "fixtures/sample.svg",
+      originalName: "sample.svg",
+      fileName: "sample.svg",
+      mimeType: "image/svg+xml",
+      fileSize: 64,
+      uploadedById: adminUser.id,
+      departmentId: adminUser.departmentId,
+    },
+  ]);
 });
 
 afterAll(() => {
@@ -82,14 +115,14 @@ describe("Upload security: Magic Bytes & SVG DOMPurify sanitization", () => {
   });
 });
 
-describe("Restore security: SQLite format 3 header check", () => {
-  it("accepts valid SQLite 3 header and rejects arbitrary bytes", async () => {
+describe("Restore security: SQLite header is only a prefilter", () => {
+  it("rejects header-only/truncated buffers and arbitrary bytes", async () => {
     const { isValidSqliteFormat } = await import("@/app/api/restore/route");
-    const validHeader = Buffer.concat([
+    const headerOnly = Buffer.concat([
       Buffer.from("SQLite format 3\0", "latin1"),
       Buffer.alloc(84),
     ]);
-    expect(isValidSqliteFormat(validHeader)).toBe(true);
+    expect(isValidSqliteFormat(headerOnly)).toBe(false);
     expect(isValidSqliteFormat(Buffer.from("corrupted database file"))).toBe(false);
   });
 });

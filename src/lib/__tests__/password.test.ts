@@ -3,7 +3,7 @@
 // default jsdom environment Vite externalizes those builtins and the file
 // fails to collect with `No such built-in module: node:`.
 import { describe, it, expect } from "vitest";
-import { hashPassword, sanitizePastedPassword, verifyPassword, DEFAULT_PASSWORD } from "@/lib/password";
+import { generateOneTimePassword, hashPassword, sanitizePastedPassword, verifyPassword } from "@/lib/password";
 
 describe("hashPassword", () => {
   it("returns a self-describing scrypt hash with 6 parts", () => {
@@ -50,10 +50,13 @@ describe("verifyPassword", () => {
     expect(verifyPassword("Secret@123", "scrypt$32768$8$1$aa$")).toBe(false);
   });
 
-  it("round-trips the seed DEFAULT_PASSWORD (seed backfill contract)", () => {
-    const hash = hashPassword(DEFAULT_PASSWORD);
-    expect(verifyPassword(DEFAULT_PASSWORD, hash)).toBe(true);
-    expect(verifyPassword("not-the-default", hash)).toBe(false);
+  it("generates independent high-entropy one-time bootstrap passwords", () => {
+    const passwords = Array.from({ length: 16 }, () => generateOneTimePassword());
+    expect(new Set(passwords).size).toBe(passwords.length);
+    for (const password of passwords) {
+      expect(password).toMatch(/^[A-Za-z0-9_-]{43}$/);
+      expect(verifyPassword(password, hashPassword(password))).toBe(true);
+    }
   });
 });
 

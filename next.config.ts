@@ -56,7 +56,7 @@ const nextConfig: NextConfig = {
           // CSP below plus the absence of any reflected-input sink is what
           // actually prevents XSS here.
           { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
-          { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
+          { key: "Permissions-Policy", value: "camera=(self), microphone=(), geolocation=()" },
           // Enhanced Content-Security-Policy: allows local/blob workers for
           // pdf.js and keeps 'unsafe-inline' for Next.js standalone hydration
           // and first-paint theme/direction initialization in Electron.

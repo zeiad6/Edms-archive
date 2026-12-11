@@ -64,9 +64,17 @@ export default async function PermissionsPage() {
     <div className="animate-fadein page-stack">
       <PageHeader
         title={ts(lang, "الصلاحيات")}
-        subtitle={ts(lang, "مصفوفة صلاحيات الأدوار — تعريف الصلاحيات لكل دور")}
+        subtitle={lang === "en"
+          ? "Static, read-only role matrix — configuration reference, not proof of workflow coverage"
+          : "مصفوفة أدوار ثابتة للقراءة فقط — مرجع للإعدادات وليست دليلاً على استخدام كل صلاحية في سير العمل"}
         icon={<ShieldCheck className="h-5 w-5" />}
       />
+
+      <div role="note" className="rounded-xl border border-border bg-muted/40 px-4 py-3 text-sm leading-6 text-muted-foreground">
+        {lang === "en"
+          ? "This matrix only describes the roles declared in code. A check mark does not mean the permission is enforced or used by every screen or action. No changes can be made here."
+          : "تصف هذه المصفوفة الأدوار المعرّفة في الكود فقط. لا تعني علامة الصح أن الصلاحية مطبّقة أو مستخدمة في كل شاشة أو إجراء. هذه الصفحة للقراءة فقط ولا يمكن تعديلها."}
+      </div>
 
       <div className="space-y-5 lg:space-y-6">
         {groups.map(({ category, permissions }) => (
@@ -108,14 +116,16 @@ export default async function PermissionsPage() {
                           <td
                             key={role}
                             className="px-4 py-3 text-center"
-                            aria-label={ts(lang, "{p} — {r}: {s}", { p: ts(lang, PERMISSION_LABELS[key]), r: ts(lang, ROLE_LABELS[role]), s: ts(lang, hasIt ? "متاح" : "غير متاح") })}
+                            aria-label={`${ts(lang, PERMISSION_LABELS[key])} — ${ts(lang, ROLE_LABELS[role])}: ${hasIt
+                              ? lang === "en" ? "Allowed by this static matrix" : "مسموح في المصفوفة الثابتة"
+                              : lang === "en" ? "Not allowed by this static matrix" : "غير مسموح في المصفوفة الثابتة"}`}
                           >
                             {hasIt ? (
-                              <span className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400" title={ts(lang, "متاح")}>
+                              <span className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400" title={lang === "en" ? "Allowed by this static matrix" : "مسموح في المصفوفة الثابتة"}>
                                 <Check className="h-4 w-4" />
                               </span>
                             ) : (
-                              <span className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-muted text-muted-foreground/40" title={ts(lang, "غير متاح")}>
+                              <span className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-muted text-muted-foreground/40" title={lang === "en" ? "Not allowed by this static matrix" : "غير مسموح في المصفوفة الثابتة"}>
                                 <X className="h-4 w-4" />
                               </span>
                             )}

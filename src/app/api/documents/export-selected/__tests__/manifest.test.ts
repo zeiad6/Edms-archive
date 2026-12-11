@@ -39,6 +39,16 @@ describe("safeZipEntryName", () => {
     expect(second).toBe("report-2.pdf");
   });
 
+  it("disambiguates case-folded and already-suffixed collisions", () => {
+    const names = new Set<string>();
+    expect(safeZipEntryName(doc({ id: 1, originalName: "Report.pdf" }), names)).toBe("Report.pdf");
+    expect(safeZipEntryName(doc({ id: 2, originalName: "report.pdf" }), names)).toBe("report-2.pdf");
+    expect(safeZipEntryName(doc({ id: 4, originalName: "same.pdf" }), names)).toBe("same.pdf");
+    expect(safeZipEntryName(doc({ id: 4, originalName: "same.pdf" }), names)).toBe("same-4.pdf");
+    expect(safeZipEntryName(doc({ id: 4, originalName: "same.pdf" }), names)).toBe("same-4-2.pdf");
+    expect(new Set([...names].map((name) => name.toLowerCase())).size).toBe(names.size);
+  });
+
   it("never yields a name that escapes the archive root", () => {
     for (const evil of ["../x", "..\\x", "a/../../b", "/abs/path", "....//x"]) {
       const name = safeZipEntryName(doc({ originalName: evil }), used());

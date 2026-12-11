@@ -9,7 +9,7 @@ import {
   Tag as TagIcon,
 } from "lucide-react";
 import { StatusBadge, TypeBadge, ConfidentialTag } from "@/components/ui";
-import { cn, formatBytes, formatDate, timeAgo, STATUS_META } from "@/lib/format";
+import { cn, formatBytes, formatDate, formatNumber, timeAgo, STATUS_META } from "@/lib/format";
 import { Highlight } from "./highlight";
 import type { SearchResult } from "./search-types";
 import { t as tr } from "@/lib/i18n";
@@ -21,7 +21,7 @@ interface SearchResultCardProps {
 }
 
 export function SearchResultCard({ doc, query }: SearchResultCardProps) {
-  useLang(); // re-render on language toggle
+  const { lang } = useLang();
   return (
     <Link
       href={`/documents/${doc.id}`}
@@ -55,16 +55,16 @@ export function SearchResultCard({ doc, query }: SearchResultCardProps) {
               <span style={{ color: doc.deptColor ?? undefined }}>{doc.deptName}</span>
             )}
             <span className="flex items-center gap-1">
-              <Calendar className="h-3 w-3" /> {formatDate(doc.docDate)}
+              <Calendar className="h-3 w-3" /> {formatDate(doc.docDate, lang)}
             </span>
             <span className="flex items-center gap-1">
-              <HardDrive className="h-3 w-3" /> {formatBytes(doc.fileSize)}
+              <HardDrive className="h-3 w-3" /> {formatBytes(doc.fileSize, lang)}
             </span>
             <span className="flex items-center gap-1">
-              <Layers className="h-3 w-3" /> v{doc.version}
+              <Layers className="h-3 w-3" /> v{formatNumber(doc.version, lang)}
             </span>
             {doc.uploaderName && <span>{tr("بواسطة {n}", { n: doc.uploaderName })}</span>}
-            <span>{timeAgo(doc.createdAt)}</span>
+            <span>{timeAgo(doc.createdAt, lang)}</span>
           </div>
           {doc.tags && (
             <div className="mt-1.5 flex items-center gap-1.5">

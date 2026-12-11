@@ -13,10 +13,12 @@ export function UsersCards({
   rows,
   departments: depts,
   currentUserId,
+  canManage,
 }: {
   rows: UserRow[];
   departments: { id: number; name: string }[];
   currentUserId?: number;
+  canManage: boolean;
 }) {
   useLang(); // re-render on language toggle
   if (rows.length === 0) {
@@ -50,7 +52,7 @@ export function UsersCards({
                   <div className="truncate text-xs text-muted-foreground" dir="ltr">{u.email}</div>
                 </div>
               </div>
-              <UserActions user={u} departments={depts} currentUserId={currentUserId} />
+              {canManage && <UserActions user={u} departments={depts} currentUserId={currentUserId} canManage />}
             </div>
 
             <span

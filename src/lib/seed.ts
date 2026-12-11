@@ -13,7 +13,12 @@ import {
 } from "@/db/schema";
 import { ensureStorage, writeKey, genKey } from "@/lib/server";
 import { makeScanSvg } from "@/lib/doc-svg";
-import { hashPassword, seedPassword } from "@/lib/password";
+import { generateOneTimePassword, hashPassword, verifyPassword } from "@/lib/password";
+import {
+  putBootstrapCredentials,
+  removeBootstrapCredentials,
+  type BootstrapCredential,
+} from "@/lib/bootstrap-credentials";
 import { APP_VERSION } from "@/lib/version";
 import {
   TARGET_SCHEMA_VERSION,
@@ -21,11 +26,10 @@ import {
   createPreUpgradeSnapshot,
   getSchemaUserVersion,
   readRecordedAppVersion,
-  rollbackFromPreUpgradeSnapshot,
   verifyDatabaseIntegrity,
   writeRecordedAppVersion,
 } from "@/lib/upgrade-engine";
-import { sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 
 let running: Promise<void> | null = null;
 
@@ -80,6 +84,10 @@ const DDL = [
   `CREATE INDEX IF NOT EXISTS folders_parent_idx ON folders(parent_id)`,
   `CREATE INDEX IF NOT EXISTS folders_dept_idx ON folders(department_id)`,
   `CREATE INDEX IF NOT EXISTS users_dept_idx ON users(department_id)`,
+  `CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), actor_id INTEGER NOT NULL REFERENCES users(id), created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP), expires_at TEXT NOT NULL, revoked_at TEXT)`,
+  `CREATE INDEX IF NOT EXISTS sessions_user_idx ON sessions(user_id)`,
+  `CREATE INDEX IF NOT EXISTS sessions_actor_idx ON sessions(actor_id)`,
+  `CREATE INDEX IF NOT EXISTS sessions_expires_idx ON sessions(expires_at)`,
   `CREATE TABLE IF NOT EXISTS tags (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, color TEXT NOT NULL DEFAULT '#64748b')`,
   `CREATE TABLE IF NOT EXISTS doc_types (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, name_en TEXT, color TEXT NOT NULL DEFAULT '#64748b', sort_order INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP))`,
   `CREATE INDEX IF NOT EXISTS doc_types_sort_idx ON doc_types(sort_order)`,
@@ -91,10 +99,17 @@ const DDL = [
   `CREATE INDEX IF NOT EXISTS documents_created_at_idx ON documents(created_at)`,
   `CREATE INDEX IF NOT EXISTS documents_updated_at_idx ON documents(updated_at)`,
   `CREATE INDEX IF NOT EXISTS documents_doc_date_idx ON documents(doc_date)`,
+  `CREATE VIRTUAL TABLE IF NOT EXISTS documents_fts USING fts5(title, description, content_text, ocr_text, content='documents', content_rowid='id')`,
+  `CREATE TRIGGER IF NOT EXISTS documents_fts_ai AFTER INSERT ON documents BEGIN INSERT INTO documents_fts(rowid, title, description, content_text, ocr_text) VALUES (new.id, new.title, new.description, new.content_text, new.ocr_text); END`,
+  `CREATE TRIGGER IF NOT EXISTS documents_fts_ad AFTER DELETE ON documents BEGIN DELETE FROM documents_fts WHERE rowid = old.id; END`,
+  `CREATE TRIGGER IF NOT EXISTS documents_fts_au AFTER UPDATE OF title, description, content_text, ocr_text ON documents BEGIN DELETE FROM documents_fts WHERE rowid = old.id; INSERT INTO documents_fts(rowid, title, description, content_text, ocr_text) VALUES (new.id, new.title, new.description, new.content_text, new.ocr_text); END`,
   `CREATE TABLE IF NOT EXISTS document_tags (document_id INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE, tag_id INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE, PRIMARY KEY (document_id, tag_id))`,
   `CREATE INDEX IF NOT EXISTS doctags_tag_idx ON document_tags(tag_id)`,
   `CREATE TABLE IF NOT EXISTS document_versions (id INTEGER PRIMARY KEY AUTOINCREMENT, document_id INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE, version INTEGER NOT NULL, storage_key TEXT NOT NULL, original_name TEXT NOT NULL, file_size INTEGER NOT NULL, note TEXT, uploaded_by_id INTEGER NOT NULL REFERENCES users(id), created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP))`,
   `CREATE INDEX IF NOT EXISTS versions_doc_idx ON document_versions(document_id)`,
+  `CREATE TABLE IF NOT EXISTS ocr_jobs (id INTEGER PRIMARY KEY AUTOINCREMENT, document_id INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE, storage_key TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','running','done','failed')), attempts INTEGER NOT NULL DEFAULT 0, lease_owner TEXT, lease_expires_at TEXT, last_error TEXT, created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP), updated_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP), UNIQUE(document_id, storage_key))`,
+  `CREATE INDEX IF NOT EXISTS ocr_jobs_document_idx ON ocr_jobs(document_id)`,
+  `CREATE INDEX IF NOT EXISTS ocr_jobs_status_lease_idx ON ocr_jobs(status, lease_expires_at)`,
   `CREATE TABLE IF NOT EXISTS audit_logs (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER REFERENCES users(id), user_name TEXT, action TEXT NOT NULL, entity_type TEXT, entity_id INTEGER, details TEXT, created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP))`,
   `CREATE INDEX IF NOT EXISTS audit_entity_idx ON audit_logs(entity_type, entity_id)`,
   `CREATE INDEX IF NOT EXISTS audit_user_idx ON audit_logs(user_id)`,
@@ -127,6 +142,37 @@ interface NumberedMigration {
   up: () => Promise<void>;
 }
 
+/**
+ * Backfill legacy usernames and resolve case-insensitive collisions by ascending
+ * user id. The first account keeps its name; later accounts receive `_<id>`
+ * (and a numeric suffix in the unlikely event that is also occupied). No rows
+ * are discarded to satisfy the unique index.
+ */
+async function reconcileUsernames(): Promise<void> {
+  const rows = (await db.all(
+    sql`SELECT id, email, username FROM users ORDER BY id ASC`,
+  )) as Array<{ id: number; email: string | null; username: string | null }>;
+  const used = new Set<string>();
+  for (const row of rows) {
+    const existing = row.username?.trim() ?? "";
+    const emailLocal = row.email?.includes("@") ? row.email.split("@", 1)[0]?.trim() : "";
+    const base = existing || emailLocal || `user_${row.id}`;
+    let candidate = base;
+    let suffix = 2;
+    while (used.has(candidate.toLowerCase())) {
+      candidate = `${base}_${row.id}${suffix === 2 ? "" : `_${suffix}`}`;
+      suffix += 1;
+    }
+    if (candidate !== row.username) {
+      await client.execute({
+        sql: "UPDATE users SET username = ? WHERE id = ?",
+        args: [candidate, row.id],
+      });
+    }
+    used.add(candidate.toLowerCase());
+  }
+}
+
 const MIGRATIONS: NumberedMigration[] = [
   {
     version: 1,
@@ -145,13 +191,10 @@ const MIGRATIONS: NumberedMigration[] = [
       if (!userCols.has("username")) {
         await client.execute("ALTER TABLE users ADD COLUMN username TEXT");
       }
-      await client.execute("CREATE UNIQUE INDEX IF NOT EXISTS users_username_idx ON users(username)");
-      await client.execute(
-        "UPDATE users SET username = substr(email, 1, instr(email, '@') - 1) WHERE username IS NULL AND email LIKE '%@%'",
-      );
-      await client.execute(
-        "UPDATE users SET username = 'user_' || id WHERE username IS NULL OR trim(username) = ''",
-      );
+      // Backfill and de-duplicate BEFORE adding the unique index. Older code
+      // created the index first and failed on duplicate email local-parts.
+      await reconcileUsernames();
+      await client.execute("CREATE UNIQUE INDEX IF NOT EXISTS users_username_idx ON users(username COLLATE NOCASE)");
     },
   },
   {
@@ -229,121 +272,273 @@ const MIGRATIONS: NumberedMigration[] = [
       `);
     },
   },
+  {
+    version: 4,
+    description: "Server-side authentication sessions with effective user, real actor, expiry and revocation",
+    up: async () => {
+      await client.execute(`CREATE TABLE IF NOT EXISTS sessions (
+        id TEXT PRIMARY KEY,
+        user_id INTEGER NOT NULL REFERENCES users(id),
+        actor_id INTEGER NOT NULL REFERENCES users(id),
+        created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP),
+        expires_at TEXT NOT NULL,
+        revoked_at TEXT
+      )`);
+      await client.execute("CREATE INDEX IF NOT EXISTS sessions_user_idx ON sessions(user_id)");
+      await client.execute("CREATE INDEX IF NOT EXISTS sessions_actor_idx ON sessions(actor_id)");
+      await client.execute("CREATE INDEX IF NOT EXISTS sessions_expires_idx ON sessions(expires_at)");
+    },
+  },
+  {
+    version: 5,
+    description: "Durable OCR jobs and transactionally maintained persistent FTS5",
+    up: async () => {
+      await client.execute(`CREATE TABLE IF NOT EXISTS ocr_jobs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        document_id INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+        storage_key TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','running','done','failed')),
+        attempts INTEGER NOT NULL DEFAULT 0,
+        lease_owner TEXT,
+        lease_expires_at TEXT,
+        last_error TEXT,
+        created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP),
+        updated_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP),
+        UNIQUE(document_id, storage_key)
+      )`);
+      await client.execute("CREATE INDEX IF NOT EXISTS ocr_jobs_document_idx ON ocr_jobs(document_id)");
+      await client.execute("CREATE INDEX IF NOT EXISTS ocr_jobs_status_lease_idx ON ocr_jobs(status, lease_expires_at)");
+      await client.execute(`CREATE VIRTUAL TABLE IF NOT EXISTS documents_fts USING fts5(
+        title, description, content_text, ocr_text, content='documents', content_rowid='id'
+      )`);
+      await client.execute("INSERT INTO documents_fts(documents_fts) VALUES('rebuild')");
+      await client.execute(`CREATE TRIGGER IF NOT EXISTS documents_fts_ai AFTER INSERT ON documents BEGIN
+        INSERT INTO documents_fts(rowid, title, description, content_text, ocr_text)
+        VALUES (new.id, new.title, new.description, new.content_text, new.ocr_text);
+      END`);
+      await client.execute(`CREATE TRIGGER IF NOT EXISTS documents_fts_ad AFTER DELETE ON documents BEGIN
+        DELETE FROM documents_fts WHERE rowid = old.id;
+      END`);
+      await client.execute(`CREATE TRIGGER IF NOT EXISTS documents_fts_au AFTER UPDATE OF title, description, content_text, ocr_text ON documents BEGIN
+        DELETE FROM documents_fts WHERE rowid = old.id;
+        INSERT INTO documents_fts(rowid, title, description, content_text, ocr_text)
+        VALUES (new.id, new.title, new.description, new.content_text, new.ocr_text);
+      END`);
+      await client.execute(`
+        INSERT OR IGNORE INTO ocr_jobs(document_id, storage_key, status, attempts, created_at, updated_at)
+        SELECT id, storage_key, CASE WHEN ocr_processed = -1 THEN 'failed' ELSE 'pending' END,
+          0, created_at, updated_at FROM documents WHERE ocr_processed IN (0, -1)
+      `);
+    },
+  },
 ];
+
+// The integrator moves TARGET_SCHEMA_VERSION to 4 with this series. Using the
+// highest local migration as a floor keeps this change self-consistent before
+// that one-line integration lands, without editing the shared upgrade module.
+const LATEST_SCHEMA_VERSION = Math.max(
+  TARGET_SCHEMA_VERSION,
+  ...MIGRATIONS.map((migration) => migration.version),
+);
+
+async function reconcileAdditiveSchema(): Promise<void> {
+  // Reconcile safe idempotent objects even when user_version is current. This
+  // repairs interrupted initialization without re-running historical data migrations.
+  for (const stmt of DDL) await client.execute(stmt);
+
+  const userCols = await getTableColumns("users");
+  if (!userCols.has("password_hash")) await client.execute("ALTER TABLE users ADD COLUMN password_hash TEXT");
+  if (!userCols.has("must_change_password")) {
+    await client.execute("ALTER TABLE users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0");
+  }
+  if (!userCols.has("username")) await client.execute("ALTER TABLE users ADD COLUMN username TEXT");
+  await reconcileUsernames();
+  await client.execute("CREATE UNIQUE INDEX IF NOT EXISTS users_username_idx ON users(username COLLATE NOCASE)");
+
+  const docCols = await getTableColumns("documents");
+  const additiveColumns: Array<[string, string]> = [
+    ["doc_type", "TEXT"],
+    ["doc_type_id", "INTEGER REFERENCES doc_types(id)"],
+    ["deleted_at", "TEXT"],
+    ["deleted_by_id", "INTEGER REFERENCES users(id)"],
+    ["keywords", "TEXT"],
+    ["source", "TEXT"],
+    ["notes", "TEXT"],
+    ["ocr_text", "TEXT"],
+  ];
+  for (const [name, definition] of additiveColumns) {
+    if (!docCols.has(name)) await client.execute(`ALTER TABLE documents ADD COLUMN ${name} ${definition}`);
+  }
+  await client.execute("CREATE INDEX IF NOT EXISTS documents_deleted_at_idx ON documents(deleted_at)");
+  await client.execute("CREATE INDEX IF NOT EXISTS documents_type_idx ON documents(doc_type)");
+  await client.execute("CREATE INDEX IF NOT EXISTS documents_doc_type_id_idx ON documents(doc_type_id)");
+  await client.execute(`
+    UPDATE documents
+    SET doc_type_id = (SELECT id FROM doc_types WHERE doc_types.name = documents.doc_type)
+    WHERE doc_type_id IS NULL AND doc_type IS NOT NULL
+      AND EXISTS (SELECT 1 FROM doc_types WHERE doc_types.name = documents.doc_type)
+  `);
+  await client.execute(`
+    INSERT OR IGNORE INTO ocr_jobs(document_id, storage_key, status, attempts, created_at, updated_at)
+    SELECT id, storage_key, CASE WHEN ocr_processed = -1 THEN 'failed' ELSE 'pending' END,
+      0, created_at, updated_at FROM documents WHERE ocr_processed IN (0, -1)
+  `);
+}
 
 export async function ensureSchema(): Promise<void> {
   await dbReady;
+
+  const currentSchemaVersion = await getSchemaUserVersion();
+  if (currentSchemaVersion > LATEST_SCHEMA_VERSION) {
+    throw new Error(
+      `قاعدة البيانات تستخدم إصدار مخطط أحدث (${currentSchemaVersion}) من المدعوم (${LATEST_SCHEMA_VERSION}). ` +
+        "لم تُجرَ أي كتابة؛ استخدم نسخة أحدث من التطبيق أو استعد نسخة البيانات المناسبة دون تشغيل إصدار قديم عليها.",
+    );
+  }
 
   const existingTables = (await db.all(
     sql`SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'`,
   )) as Array<{ name: string }>;
   const hasExistingData = existingTables.some((t) => t.name === "users" || t.name === "documents");
-
-  const currentSchemaVersion = await getSchemaUserVersion();
   const recordedApp = await readRecordedAppVersion();
   const isVersionUpgrade =
     hasExistingData &&
     ((recordedApp !== null && compareSemver(APP_VERSION, recordedApp.version) > 0) ||
-      currentSchemaVersion < TARGET_SCHEMA_VERSION);
+      currentSchemaVersion < LATEST_SCHEMA_VERSION);
+
+  if (hasExistingData) await verifyDatabaseIntegrity({ enforceForeignKeys: false });
 
   let snapshotPath: string | null = null;
-
-  if (hasExistingData) {
-    // Pre-migration integrity check
-    await verifyDatabaseIntegrity({ enforceForeignKeys: false });
-  }
-
   if (isVersionUpgrade) {
     snapshotPath = await createPreUpgradeSnapshot(recordedApp?.version ?? `schema-v${currentSchemaVersion}`);
+    if (!snapshotPath) throw new Error("تعذر إنشاء نسخة ما قبل الترحيل؛ أُوقف الترحيل قبل أي كتابة");
   }
 
-  try {
-    // Ensure base tables always exist even if user_version was already set
-    if (!hasExistingData && currentSchemaVersion >= TARGET_SCHEMA_VERSION) {
-      for (const stmt of DDL) {
-        await client.execute(stmt);
-      }
-      await client.execute("CREATE INDEX IF NOT EXISTS documents_deleted_at_idx ON documents(deleted_at)");
-    }
+  // Foreign-key enforcement is a required connection setting, not a best-effort
+  // preference. Verify it before BEGIN because SQLite cannot change it inside a
+  // transaction.
+  await client.execute("PRAGMA foreign_keys = ON");
+  const foreignKeys = (await db.all(sql`PRAGMA foreign_keys`)) as Array<{ foreign_keys?: number }>;
+  if (Number(foreignKeys[0]?.foreign_keys) !== 1) {
+    throw new Error("تعذر فرض المفاتيح الأجنبية قبل ترحيل قاعدة البيانات");
+  }
 
+  let transactionOpen = false;
+  try {
+    // Every pending numbered migration and additive reconciliation shares one
+    // write transaction. No earlier migration can commit if a later one fails.
+    await client.execute("BEGIN IMMEDIATE");
+    transactionOpen = true;
     for (const migration of MIGRATIONS) {
       if (migration.version <= currentSchemaVersion && hasExistingData) continue;
-
-      await client.execute("BEGIN IMMEDIATE");
+      await migration.up();
+    }
+    await reconcileAdditiveSchema();
+    await client.execute(`PRAGMA user_version = ${LATEST_SCHEMA_VERSION}`);
+    // Verify the migrated view before COMMIT so integrity/FK failures roll back.
+    await verifyDatabaseIntegrity({ enforceForeignKeys: true });
+    await client.execute("COMMIT");
+    transactionOpen = false;
+  } catch (err) {
+    let rollbackFailure: unknown = null;
+    if (transactionOpen) {
       try {
-        await migration.up();
-        await client.execute(`PRAGMA user_version = ${migration.version}`);
-        await client.execute("COMMIT");
-      } catch (migErr) {
-        try {
-          await client.execute("ROLLBACK");
-        } catch {
-          /* ignore rollback error */
-        }
-        throw migErr;
+        await client.execute("ROLLBACK");
+      } catch (rollbackErr) {
+        rollbackFailure = rollbackErr;
       }
     }
-
-    // Re-apply connection PRAGMAs and verify post-migration integrity
-    await applyConnectionPragmas();
-    await verifyDatabaseIntegrity({ enforceForeignKeys: true });
-
-    if (
-      !recordedApp ||
-      recordedApp.version !== APP_VERSION ||
-      recordedApp.schemaVersion !== TARGET_SCHEMA_VERSION
-    ) {
-      await writeRecordedAppVersion({
-        version: APP_VERSION,
-        schemaVersion: TARGET_SCHEMA_VERSION,
-        updatedAt: new Date().toISOString(),
-        lastSnapshot: snapshotPath ? snapshotPath.split(/[\\/]/).pop() ?? null : recordedApp?.lastSnapshot ?? null,
-      });
-    }
-  } catch (err) {
-    if (snapshotPath) {
-      await rollbackFromPreUpgradeSnapshot(snapshotPath);
-    }
     const reason = err instanceof Error ? err.message : String(err);
+    const rollbackReason = rollbackFailure instanceof Error ? rollbackFailure.message : String(rollbackFailure ?? "");
     throw new Error(
-      snapshotPath
-        ? `فشل ترحيل قاعدة البيانات وتمت استعادة النسخة الاحتياطية التلقائية بنجاح: ${reason}`
-        : `فشل تهيئة أو ترحيل مخطط قاعدة البيانات: ${reason}`,
+      `فشل تهيئة أو ترحيل قاعدة البيانات: ${reason}. ` +
+        (transactionOpen
+          ? rollbackFailure
+            ? `تعذر التراجع عن المعاملة أيضاً: ${rollbackReason}`
+            : "تم التراجع عن معاملة الترحيل؛ لم تُستعد أي ملفات فوق اتصال مفتوح."
+          : "لم تبدأ معاملة الترحيل."),
+      { cause: err },
     );
+  }
+
+  await applyConnectionPragmas();
+  if (
+    !recordedApp ||
+    recordedApp.version !== APP_VERSION ||
+    recordedApp.schemaVersion !== LATEST_SCHEMA_VERSION
+  ) {
+    await writeRecordedAppVersion({
+      version: APP_VERSION,
+      schemaVersion: LATEST_SCHEMA_VERSION,
+      updatedAt: new Date().toISOString(),
+      lastSnapshot: snapshotPath ? snapshotPath.split(/[\\/]/).pop() ?? null : recordedApp?.lastSnapshot ?? null,
+    });
   }
 }
 
+/** The historical shared value is used only to identify accounts to rotate. */
+const LEGACY_SHARED_DEFAULT = "12345678";
+
 /**
- * Give every user without a stored hash a password and force a change on next
- * login. Runs twice: once for pre-existing databases (before the early-return
- * user count check) and once after the fresh-seed user insert — otherwise
- * freshly seeded users would end up with `password_hash = NULL` and no one
- * could authenticate (login and the demo picker both reject NULL).
- *
- * The password comes from `seedPassword()`: the documented DEFAULT_PASSWORD,
- * always paired with `must_change_password = 1`.
+ * Rotate every legacy NULL-password account and every account still forced
+ * through the published-default flow. Completed non-default hashes and admin-
+ * assigned non-default temporary hashes are never touched. Plaintexts go only
+ * to the owner-only hand-off file; no credential value is logged.
  */
 async function backfillPasswords(): Promise<void> {
-  try {
-    const missing = (await db.all(
-      sql`SELECT id FROM users WHERE password_hash IS NULL LIMIT 1`,
-    )) as Array<{ id: number }>;
-    if (missing.length === 0) return;
+  const rows = (await db.all(
+    sql`SELECT id, username, password_hash, must_change_password FROM users ORDER BY id ASC`,
+  )) as Array<{
+    id: number;
+    username: string;
+    passwordHash?: string | null;
+    password_hash?: string | null;
+    mustChangePassword?: number;
+    must_change_password?: number;
+  }>;
+  const createdAt = new Date().toISOString();
+  const rotations: Array<{ id: number; credential: BootstrapCredential; passwordHash: string }> = [];
+  for (const row of rows) {
+    const storedHash = row.password_hash ?? row.passwordHash ?? null;
+    const forced = Number(row.must_change_password ?? row.mustChangePassword ?? 0) === 1;
+    if (storedHash && !(forced && verifyPassword(LEGACY_SHARED_DEFAULT, storedHash))) continue;
+    const password = generateOneTimePassword();
+    rotations.push({
+      id: row.id,
+      credential: { userId: row.id, username: row.username, password, createdAt },
+      passwordHash: hashPassword(password),
+    });
+  }
+  if (rotations.length === 0) return;
 
-    const { password, disclose } = seedPassword();
-    const pwHash = await hashPassword(password);
-    await db.run(sql`UPDATE users SET password_hash = ${pwHash}, must_change_password = 1 WHERE password_hash IS NULL`);
-    if (disclose) {
-      // One-time disclosure: this is the only chance to learn the seeded
-      // credentials. `must_change_password = 1` still forces a change before
-      // the account is usable, and every login route enforces that flag.
-      console.log(
-        `[seed] backfilled accounts with the generated password: ${password} ` +
-          "(change it on first login)"
+  // Write first: a filesystem failure cannot leave newly rotated hashes with no
+  // owner-accessible plaintext. If the DB transaction fails, the just-written
+  // entries are removed again and both failures are surfaced.
+  await putBootstrapCredentials(rotations.map((rotation) => rotation.credential));
+  try {
+    await db.transaction(async (tx) => {
+      for (const rotation of rotations) {
+        await tx.run(sql`
+          UPDATE users
+          SET password_hash = ${rotation.passwordHash}, must_change_password = 1
+          WHERE id = ${rotation.id}
+        `);
+      }
+    });
+  } catch (err) {
+    try {
+      await removeBootstrapCredentials(
+        rotations.map((rotation) => ({ userId: rotation.id, username: rotation.credential.username })),
+      );
+    } catch (cleanupErr) {
+      throw new Error(
+        `فشل تحديث بيانات اعتماد الحسابات القديمة، وفشل أيضاً تنظيف ملف التهيئة: ${
+          cleanupErr instanceof Error ? cleanupErr.message : String(cleanupErr)
+        }`,
+        { cause: err },
       );
     }
-  } catch (e) {
-    console.error("[seed] password backfill failed:", e);
+    throw err;
   }
 }
 
@@ -365,45 +560,105 @@ async function doSeed(): Promise<void> {
   const userCount = countRes?.c ?? 0;
   if (userCount > 0) return;
 
-  // Departments - insert then re-select to get deterministic IDs
-  await db.insert(departments).values([
-    { name: "الإدارة العامة", code: "GEN", color: "#4f46e5", description: "الإدارة العليا والأمانة العامة" },
-    { name: "الشؤون المالية", code: "FIN", color: "#059669", description: "الميزانية والحسابات والمدفوعات" },
-    { name: "الموارد البشرية", code: "HR", color: "#d97706", description: "شؤون الموظفين والتوظيف" },
-    { name: "تقنية المعلومات", code: "IT", color: "#0ea5e9", description: "الأنظمة والبنية التحتية الرقمية" },
-    { name: "الشؤون القانونية", code: "LEG", color: "#be123c", description: "الاستشارات والمراجعة القانونية" },
-    { name: "العقود والمشتريات", code: "PROC", color: "#7c3aed", description: "المناقصات وإدارة العقود" },
-  ]);
-  const deptRows = await db.select({ id: departments.id }).from(departments).orderBy(departments.id).limit(6);
-  const deptIds = deptRows.map(r => r.id);
+  // Demo documents and supporting lookup data are opt-in test/dev fixtures.
+  // Production fresh installs receive only one department and one administrator.
+  const demoDataEnabled =
+    process.env.EDMS_SEED_DEMO_DATA === "true" && process.env.NODE_ENV !== "production";
+  const generalDepartment = {
+    name: "الإدارة العامة",
+    code: "GEN",
+    color: "#4f46e5",
+    description: "الإدارة العليا والأمانة العامة",
+  };
+  const departmentSpecs = demoDataEnabled
+    ? [
+        generalDepartment,
+        { name: "الشؤون المالية", code: "FIN", color: "#059669", description: "الميزانية والحسابات والمدفوعات" },
+        { name: "الموارد البشرية", code: "HR", color: "#d97706", description: "شؤون الموظفين والتوظيف" },
+        { name: "تقنية المعلومات", code: "IT", color: "#0ea5e9", description: "الأنظمة والبنية التحتية الرقمية" },
+        { name: "الشؤون القانونية", code: "LEG", color: "#be123c", description: "الاستشارات والمراجعة القانونية" },
+        { name: "العقود والمشتريات", code: "PROC", color: "#7c3aed", description: "المناقصات وإدارة العقود" },
+      ]
+    : [generalDepartment];
+
+  const password = generateOneTimePassword();
+  const credential: BootstrapCredential = {
+    username: "admin",
+    password,
+    createdAt: new Date().toISOString(),
+  };
+  await putBootstrapCredentials([credential]);
+
+  let deptIds: number[] = [];
+  let adminId = 0;
+  try {
+    const bootstrap = await db.transaction(async (tx) => {
+      const ids: number[] = [];
+      for (const spec of departmentSpecs) {
+        const [existing] = await tx
+          .select({ id: departments.id })
+          .from(departments)
+          .where(eq(departments.code, spec.code))
+          .limit(1);
+        if (existing) {
+          ids.push(existing.id);
+        } else {
+          const [inserted] = await tx.insert(departments).values(spec).returning({ id: departments.id });
+          ids.push(inserted.id);
+        }
+      }
+      const [admin] = await tx
+        .insert(users)
+        .values({
+          name: "ZeidexSoft",
+          username: credential.username,
+          email: "z30432981@gmail.com",
+          jobTitle: "المدير العام",
+          role: "admin",
+          departmentId: ids[0],
+          avatarColor: "#4f46e5",
+          passwordHash: hashPassword(password),
+          mustChangePassword: 1,
+          active: 1,
+        })
+        .returning({ id: users.id });
+      return { ids, adminId: admin.id };
+    });
+    deptIds = bootstrap.ids;
+    adminId = bootstrap.adminId;
+  } catch (err) {
+    try {
+      await removeBootstrapCredentials([credential.username]);
+    } catch (cleanupErr) {
+      throw new Error(
+        `فشل إنشاء حساب المدير وفشل تنظيف ملف التهيئة: ${
+          cleanupErr instanceof Error ? cleanupErr.message : String(cleanupErr)
+        }`,
+        { cause: err },
+      );
+    }
+    throw err;
+  }
+
+  // Attach the stable id after INSERT RETURNING. This second write replaces the
+  // same username entry. If it fails, the original valid credential remains in
+  // place and the error is explicit rather than deleting the owner's only copy.
+  try {
+    await putBootstrapCredentials([{ ...credential, userId: adminId }]);
+  } catch (err) {
+    throw new Error(
+      `تم إنشاء حساب المدير لكن تعذر استكمال بيانات ملف التهيئة: ${
+        err instanceof Error ? err.message : String(err)
+      }`,
+      { cause: err },
+    );
+  }
+
+  if (!demoDataEnabled) return;
+
   const deptId = (i: number) => deptIds[i] ?? deptIds[0];
-
-  // Users — administrator only.
-  //
-  // A fresh install ships exactly ONE account. The earlier seed created six
-  // demo personas (two managers, three staff), all sharing the published
-  // DEFAULT_PASSWORD, which meant every deployment exposed five extra
-  // credentials for roles whose only purpose was to look populated on the
-  // login screen. The demo personas are gone; departments, folders, tags,
-  // document types and templates still seed, so the UI is not empty — the
-  // administrator creates real accounts from Settings → Users.
-  await db.insert(users).values([
-    { name: "ZeidexSoft", username: "admin", email: "z30432981@gmail.com", jobTitle: "المدير العام", role: "admin", departmentId: deptId(0), avatarColor: "#4f46e5" },
-  ]);
-  const userRows = await db.select({ id: users.id, name: users.name }).from(users).orderBy(users.id).limit(1);
-  const adminId = userRows[0]?.id ?? 1;
-  const adminName = userRows[0]?.name ?? "ZeidexSoft";
-  /**
-   * Every seeded document is attributed to the single administrator account.
-   * The data set keeps its `uploader` index so the spread of departments and
-   * types stays visible, but the index is not a user id any more — there is
-   * only one user to attribute to.
-   */
+  const adminName = "ZeidexSoft";
   const uid = (_i: number) => adminId;
-
-  // Fresh-seed users were inserted without a hash — apply the default-password
-  // backfill now so password login (and the demo picker) work on a new DB.
-  await backfillPasswords();
 
   // Folders
   await db.insert(folders).values([

@@ -35,6 +35,23 @@ describe("TrashClient", () => {
     ).toBeInTheDocument();
   });
 
+  it("shows the real total and pagination without offering a broken trash download", () => {
+    render(
+      <TrashClient
+        deletedDocs={[sampleDoc]}
+        totalCount={205}
+        totalSize={4096}
+        docTypes={["عقد"]}
+        currentPage={2}
+        totalPages={5}
+      />,
+    );
+    expect(screen.getByText("205")).toBeInTheDocument();
+    expect(screen.queryByLabelText("تنزيل")).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "السابق" })).toHaveAttribute("href", "/trash?page=1");
+    expect(screen.getByRole("link", { name: "التالي" })).toHaveAttribute("href", "/trash?page=3");
+  });
+
   it("shows the no-results state when the search matches nothing", async () => {
     render(<TrashClient deletedDocs={[sampleDoc]} totalCount={1} docTypes={["عقد"]} />);
     await userEvent.type(

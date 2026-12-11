@@ -1,4 +1,6 @@
 import sharp from "sharp";
+import { mkdir } from "node:fs/promises";
+import path from "node:path";
 import { ensureStorage, resolveKey } from "@/lib/server";
 
 /**
@@ -18,6 +20,7 @@ export async function createImageThumbnail(storageKey: string): Promise<string |
       .replace(/\.[^.]+$/, ".jpg");
     const destAbs = resolveKey(thumbKey);
     await ensureStorage();
+    await mkdir(path.dirname(destAbs), { recursive: true });
     await sharp(srcAbs)
       .rotate() // respect EXIF orientation
       .resize(400, 400, { fit: "inside", withoutEnlargement: true })

@@ -6,6 +6,7 @@ import { db } from "@/db";
 import { documents, documentVersions } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { getCurrentUser, canAccessDocument, resolveKey, logAudit } from "@/lib/server";
+import { inferVersionFileMetadata } from "@/lib/file-validation";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -20,7 +21,7 @@ export async function GET(
 
   const user = await getCurrentUser();
   const [doc] = await db.select().from(documents).where(eq(documents.id, docId)).limit(1);
-  if (!doc) return new NextResponse("Not Found", { status: 404 });
+  if (!doc || doc.deletedAt) return new NextResponse("Not Found", { status: 404 });
   if (!user || !canAccessDocument(user, doc)) {
     return new NextResponse("Forbidden", { status: 403 });
   }
@@ -64,9 +65,9 @@ export async function GET(
   return new NextResponse(stream, {
     status: 200,
     headers: {
-      // documentVersions has no mime column — document-level mimeType is the
-      // stored source of truth for the file's content type.
-      "Content-Type": doc.mimeType || "application/octet-stream",
+      // Historical bytes must not inherit the current version's MIME. Until
+      // per-version metadata is added to the schema, infer only from this row.
+      "Content-Type": inferVersionFileMetadata(ver.originalName, ver.storageKey).mime,
       "Content-Length": String(size),
       "Content-Disposition": disposition,
       "Cache-Control": "private, no-store",

@@ -114,6 +114,7 @@ function SwitchRow({ user, isCurrent }: { user: ShellUser; isCurrent: boolean })
         <button
           type="button"
           onClick={() => setOpen(true)}
+          aria-pressed={isCurrent}
           className={cn(
             "flex w-full items-center gap-3 px-3 py-2.5 text-start transition-colors duration-150 hover:bg-muted active:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
             isCurrent && "bg-primary/5"
@@ -176,6 +177,77 @@ export function Shell({
   const sidebarHydrated = useRef(false);
   const [switcherUsers, setSwitcherUsers] = useState<ShellUser[]>(users);
   const [loadingUsers, setLoadingUsers] = useState(false);
+  const [isMobile, setIsMobile] = useState(false);
+  const sidebarRef = useRef<HTMLDialogElement>(null);
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
+  const closeSidebarButtonRef = useRef<HTMLButtonElement>(null);
+  const accountButtonRef = useRef<HTMLButtonElement>(null);
+  const accountPanelRef = useRef<HTMLDialogElement>(null);
+
+  useEffect(() => {
+    const media = window.matchMedia("(max-width: 1023px)");
+    const sync = () => setIsMobile(media.matches);
+    sync();
+    media.addEventListener("change", sync);
+    return () => media.removeEventListener("change", sync);
+  }, []);
+
+  useEffect(() => {
+    if (!open || !isMobile) return;
+    const menuButton = menuButtonRef.current;
+    const previousFocus = document.activeElement as HTMLElement | null;
+    const frame = requestAnimationFrame(() => closeSidebarButtonRef.current?.focus());
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setOpen(false);
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const focusable = sidebarRef.current?.querySelectorAll<HTMLElement>(
+        'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      );
+      if (!focusable?.length) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      cancelAnimationFrame(frame);
+      document.removeEventListener("keydown", handleKeyDown);
+      if (previousFocus?.isConnected) previousFocus.focus();
+      else menuButton?.focus();
+    };
+  }, [open, isMobile]);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const accountButton = accountButtonRef.current;
+    const previousFocus = document.activeElement as HTMLElement | null;
+    const frame = requestAnimationFrame(() => {
+      accountPanelRef.current?.querySelector<HTMLElement>("button, input, a[href]")?.focus();
+    });
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setMenuOpen(false);
+      }
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      cancelAnimationFrame(frame);
+      document.removeEventListener("keydown", handleKeyDown);
+      if (previousFocus?.isConnected) previousFocus.focus();
+      else accountButton?.focus();
+    };
+  }, [menuOpen]);
 
   // Unified read + write of `edms_sidebar` in localStorage so initial mount
   // never overwrites a previously stored "1" value with the default "0".
@@ -223,13 +295,22 @@ export function Shell({
       <div className="flex min-h-0 w-full flex-1">
         {open && (
           <div
+            aria-hidden
             className="fixed inset-0 z-40 animate-fadein bg-slate-950/50 backdrop-blur-sm lg:hidden"
             onClick={() => setOpen(false)}
           />
         )}
 
         {/* Sidebar */}
-        <aside
+        <dialog
+          ref={sidebarRef}
+          id="primary-sidebar"
+          open={!isMobile || open}
+          onCancel={(event) => { event.preventDefault(); setOpen(false); }}
+          aria-label={lang === "en" ? "Primary navigation" : "التنقل الرئيسي"}
+          aria-hidden={isMobile && !open ? true : undefined}
+          aria-modal={isMobile && open ? true : undefined}
+          inert={isMobile && !open ? true : undefined}
           className={cn(
             "fixed inset-y-0 start-0 z-50 flex w-[17.5rem] transform flex-col border-e border-border bg-sidebar shadow-card transition-[transform,width,box-shadow] duration-300 ease-in-out lg:static lg:z-40 lg:h-full lg:shrink-0 lg:translate-x-0 lg:shadow-none",
             // Direction-aware slide-out. The sidebar is `fixed start-0`, so
@@ -262,6 +343,9 @@ export function Shell({
               </div>
             </Link>
             <button
+              ref={closeSidebarButtonRef}
+              type="button"
+              aria-label={t("إغلاق")}
               className="rounded-lg p-1.5 text-muted-foreground transition-colors duration-150 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none lg:hidden"
               onClick={() => setOpen(false)}
             >
@@ -269,7 +353,7 @@ export function Shell({
             </button>
           </div>
 
-          <nav className="flex-1 space-y-4 overflow-y-auto overflow-x-hidden px-3 py-4">
+          <nav aria-label={lang === "en" ? "Archive sections" : "أقسام الأرشيف"} className="flex-1 space-y-4 overflow-y-auto overflow-x-hidden px-3 py-4">
             {NAV_GROUPS.map((group) => (
               <div key={group.label}>
                 <div className={cn("px-3 pb-2 text-[10px] font-extrabold uppercase tracking-wider text-muted-foreground/60", collapsed && "lg:hidden")}>
@@ -288,6 +372,7 @@ export function Shell({
                     const linkEl = (
                       <Link
                         href={item.href}
+                        aria-current={active ? "page" : undefined}
                         onClick={() => setOpen(false)}
                         className={cn(
                           "group relative flex items-center gap-3 rounded-2xl px-3.5 py-2.5 text-[13px] font-medium transition-all duration-150 hover:-translate-y-px",
@@ -302,10 +387,10 @@ export function Shell({
                           <span className={cn(
                             "rounded-md px-1.5 py-0.5 text-[10px] font-bold",
                             item.badgeKey === "approvals"
-                              ? "bg-amber-500/15 text-amber-600 dark:text-amber-400"
+                              ? "bg-amber-500/15 text-amber-800 dark:text-amber-300"
                               : item.badgeKey === "notifications"
                                 ? "bg-red-500/15 text-red-600 dark:text-red-400"
-                                : "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400",
+                                : "bg-emerald-500/15 text-emerald-800 dark:text-emerald-300",
                             collapsed && "lg:hidden"
                           )}>
                             {dynamicBadge}
@@ -400,12 +485,18 @@ export function Shell({
               {t("تبرّع لدعم المشروع")}
             </a>
           </div>
-        </aside>
+        </dialog>
 
         {/* Main */}
         <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
           <header className="surface-header z-30 flex h-16 shrink-0 items-center gap-2 border-b border-border bg-card/80 px-4 backdrop-blur-xl sm:px-6 lg:px-8 2xl:px-10">
             <button
+              ref={menuButtonRef}
+              type="button"
+              aria-label={t("توسيع القائمة")}
+              aria-expanded={open}
+              aria-controls="primary-sidebar"
+              aria-haspopup="dialog"
               className="rounded-lg p-2 text-muted-foreground transition-colors duration-150 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none lg:hidden"
               onClick={() => setOpen(true)}
             >
@@ -419,6 +510,8 @@ export function Shell({
                   onClick={() => setCollapsed((c) => !c)}
                   className="hidden lg:inline-flex"
                   aria-label={collapsed ? t("توسيع القائمة") : t("طي القائمة")}
+                  aria-expanded={!collapsed}
+                  aria-controls="primary-sidebar"
                 >
                   {dir === "rtl" ? (
                     collapsed ? (
@@ -445,8 +538,12 @@ export function Shell({
               <Tooltip>
                 <TooltipTrigger asChild>
                   <Button variant="outline" size="icon" asChild className="relative">
-                    <Link href="/notifications">
-                      <Bell className="h-[18px] w-[18px]" />
+                    <Link
+                      href="/notifications"
+                      aria-label={`${t("الإشعارات")}${unreadNotificationCount > 0 ? ` (${unreadNotificationCount > 99 ? "99+" : unreadNotificationCount})` : ""}`}
+                      aria-current={isActive("/notifications") ? "page" : undefined}
+                    >
+                      <Bell className="h-[18px] w-[18px]" aria-hidden />
                       {unreadNotificationCount > 0 && (
                         <span className="absolute -top-1.5 -start-1.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-bold text-white">
                           {unreadNotificationCount > 99 ? "99+" : unreadNotificationCount}
@@ -466,7 +563,13 @@ export function Shell({
 
               <div className="relative">
                 <button
+                  ref={accountButtonRef}
+                  type="button"
                   onClick={() => setMenuOpen((v) => !v)}
+                  aria-label={lang === "en" ? `Account menu for ${currentUser.name}` : `قائمة حساب ${currentUser.name}`}
+                  aria-expanded={menuOpen}
+                  aria-controls="account-menu"
+                  aria-haspopup="dialog"
                   className="flex items-center gap-2 rounded-xl border border-border bg-card p-1 pe-2 transition-all duration-150 hover:bg-muted active:scale-[0.98] focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
                 >
                   <Avatar name={currentUser.name} color={currentUser.avatarColor} size="sm" />
@@ -479,8 +582,15 @@ export function Shell({
 
                 {menuOpen && (
                   <>
-                    <div className="fixed inset-0 z-40" onClick={() => setMenuOpen(false)} />
-                    <div className="surface-pop absolute end-0 z-50 mt-2 w-64 animate-pop overflow-hidden rounded-2xl bg-card">
+                    <div aria-hidden className="fixed inset-0 z-40" onClick={() => setMenuOpen(false)} />
+                    <dialog
+                      ref={accountPanelRef}
+                      id="account-menu"
+                      open
+                      onCancel={(event) => { event.preventDefault(); setMenuOpen(false); }}
+                      aria-label={lang === "en" ? "Account actions" : "إجراءات الحساب"}
+                      className="surface-pop absolute end-0 z-50 m-0 mt-2 w-64 animate-pop overflow-hidden rounded-2xl bg-card p-0"
+                    >
                       {currentUser.role === "admin" && (
                         <>
                           <div className="border-b border-border bg-muted px-4 py-2.5 text-[11px] font-bold tracking-normal text-muted-foreground">
@@ -519,7 +629,7 @@ export function Shell({
                           <LogoutButton />
                         </form>
                       </div>
-                    </div>
+                    </dialog>
                   </>
                 )}
               </div>

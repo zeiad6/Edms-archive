@@ -1,9 +1,11 @@
 import { FolderTree, FolderClosed, Files, Layers } from "lucide-react";
+import { redirect } from "next/navigation";
 import { db } from "@/db";
 import { folders, departments, documents } from "@/db/schema";
-import { eq, sql, asc } from "drizzle-orm";
+import { and, asc, eq, isNull, or, sql } from "drizzle-orm";
 import { PageHeader, Card } from "@/components/ui";
 import { FolderTree as FolderTreeView, type FolderNode } from "@/components/folder-tree";
+import { documentVisibilityPredicate, getCurrentUser } from "@/lib/server";
 import { ts } from "@/lib/i18n";
 import { getServerLang } from "@/lib/server-lang";
 
@@ -11,6 +13,13 @@ export const dynamic = "force-dynamic";
 
 export default async function FoldersPage() {
   const lang = await getServerLang();
+  const user = await getCurrentUser();
+  if (!user) redirect("/login");
+
+  const visibility = documentVisibilityPredicate(user);
+  const ownDepartment = user.departmentId === null
+    ? isNull(folders.departmentId)
+    : eq(folders.departmentId, user.departmentId);
   const rows = await db
     .select({
       id: folders.id,
@@ -22,7 +31,8 @@ export default async function FoldersPage() {
     })
     .from(folders)
     .leftJoin(departments, eq(folders.departmentId, departments.id))
-    .leftJoin(documents, eq(documents.folderId, folders.id))
+    .leftJoin(documents, and(eq(documents.folderId, folders.id), visibility))
+    .where(user.role === "admin" ? undefined : or(ownDepartment, eq(documents.uploadedById, user.id)))
     .groupBy(folders.id, folders.name, folders.parentId, departments.name, departments.color)
     .orderBy(asc(folders.name));
 
@@ -32,7 +42,7 @@ export default async function FoldersPage() {
     parentId: r.parentId,
     deptName: r.deptName,
     deptColor: r.deptColor,
-    docCount: r.docCount,
+    docCount: Number(r.docCount),
   }));
 
   const totalDocs = nodes.reduce((s, n) => s + n.docCount, 0);

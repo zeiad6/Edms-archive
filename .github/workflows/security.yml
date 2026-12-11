@@ -1,0 +1,131 @@
+name: Security
+
+on:
+  workflow_dispatch:
+  workflow_call:
+  schedule:
+    - cron: '23 4 * * 1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_call' }}
+
+jobs:
+  dependency-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci --include=optional --ignore-scripts
+      - name: Production dependency audit
+        run: |
+          set -o pipefail
+          npm audit --omit=dev --audit-level=high 2>&1 | tee audit-production.log
+      - name: Full build and runtime tooling audit
+        run: |
+          set -o pipefail
+          npm audit --audit-level=high 2>&1 | tee audit-full.log
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: security-dependency-evidence
+          path: |
+            audit-production.log
+            audit-full.log
+          if-no-files-found: ignore
+          retention-days: 10
+
+  secret-scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+      - name: Scan current tree and Git history without remote credential verification
+        run: |
+          set +e
+          docker run --rm -v "$PWD:/pwd:ro" trufflesecurity/trufflehog:3.100.1@sha256:9c7a8325d43a4af2960d3f21d61a08981d8a1bf0542e007efa2e47097e386452 git file:///pwd --no-verification --no-update --fail --sarif > trufflehog.sarif
+          status=$?
+          printf '%s\n' "$status" > trufflehog.status
+          exit 0
+      - name: Filter the single historical test-fixture finding
+        if: always()
+        run: node scripts/filter-secret-fixture.mjs trufflehog.sarif trufflehog-filtered.sarif
+      - name: Upload redacted source locations to code scanning
+        if: always()
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4
+        with:
+          sarif_file: trufflehog-filtered.sarif
+      - name: Enforce secret scan result
+        run: |
+          set -o pipefail
+          remaining=$(node -e "const fs=require('node:fs');const sarif=JSON.parse(fs.readFileSync('trufflehog-filtered.sarif','utf8'));console.log(sarif.runs.reduce((total,run)=>total+(run.results?.length ?? 0),0))")
+          test "$remaining" -eq 0
+
+  codeql:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [javascript-typescript, actions]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+      - uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4
+        with:
+          category: '/language:${{ matrix.language }}'
+
+  dependency-review:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5
+        with:
+          fail-on-severity: high
+          license-check: true
+
+  sbom:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version-file: .nvmrc
+      - name: Generate CycloneDX SBOM from the reviewed lockfile
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0
+        with:
+          file: ./package-lock.json
+          format: cyclonedx-json
+          output-file: sbom-npm.json
+          syft-version: v1.57.2
+          artifact-name: npm-sbom
+          upload-release-assets: false
+          upload-artifact-retention: 10
+      - name: Enforce SBOM license policy
+        run: node scripts/check-sbom-licenses.mjs sbom-npm.json sbom-license-report.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: sbom-license-evidence
+          path: sbom-license-report.json
+          retention-days: 10

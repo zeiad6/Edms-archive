@@ -1,0 +1,63 @@
+name: Performance
+
+on:
+  workflow_dispatch:
+  workflow_call:
+  schedule:
+    - cron: '41 5 * * 1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: performance-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  search-benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci --include=optional --ignore-scripts
+      - name: Benchmark temporary rebuild versus persistent FTS with correctness checks
+        run: node scripts/benchmark-search.mjs --documents=10000 --iterations=7 --output=search-benchmark.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: search-performance-evidence
+          path: search-benchmark.json
+          retention-days: 10
+
+  bundle-analysis:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci --include=optional --ignore-scripts
+      - name: Analyze production build
+        env:
+          AUTH_SECRET: build-only-placeholder-not-a-real-secret-0123456789abcdef
+          ANALYZE: 'true'
+        run: |
+          set -o pipefail
+          mkdir -p data
+          npm run build 2>&1 | tee performance-build.log
+      - run: node scripts/measure-build.mjs .next/static bundle-sizes.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: bundle-performance-evidence
+          path: |
+            bundle-sizes.json
+            performance-build.log
+            .next/analyze/
+          if-no-files-found: ignore
+          retention-days: 10

@@ -30,7 +30,11 @@ export function UserCreateForm({
     setSaving(true);
     try {
       const fd = new FormData(e.currentTarget);
-      await createUser(fd);
+      const result = await createUser(fd);
+      if (!result.ok) {
+        toast.error(t(result.error));
+        return;
+      }
       toast.success(t("تم إضافة المستخدم بنجاح"));
       formRef.current?.reset();
       // The action revalidates /users; refresh() re-fetches the server component.

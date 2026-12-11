@@ -3,6 +3,7 @@ import {
   text,
   integer,
   index,
+  unique,
   primaryKey,
 } from "drizzle-orm/sqlite-core";
 import { sql } from "drizzle-orm";
@@ -39,11 +40,11 @@ export const users = sqliteTable(
     // remains for internal/internal contact use only — never for login.
     username: text("username").notNull().unique(),
     email: text("email").notNull().unique(),
-    // scrypt hash (`scrypt$N$r$p$salt$hash`) — NULL for users that predate
-    // password auth; they can still be switched to via the demo picker.
+    // scrypt hash (`scrypt$N$r$p$salt$hash`) — legacy NULL values receive a
+    // unique owner-only bootstrap credential during the security migration.
     passwordHash: text("password_hash"),
-    // When 1, the user must set a personal password on next login (e.g. after
-    // a default-password backfill). Cleared once `changePassword` runs.
+    // When 1, the user must replace a bootstrap/admin-issued temporary password
+    // before receiving a session. Cleared by the credential-verified change flow.
     mustChangePassword: integer("must_change_password").notNull().default(0),
     jobTitle: text("job_title"),
     role: text("role", { enum: ["admin", "manager", "staff"] }).notNull().default("staff"),
@@ -53,6 +54,28 @@ export const users = sqliteTable(
     createdAt: text("created_at").notNull().default(sql`(CURRENT_TIMESTAMP)`),
   },
   (t) => [index("users_dept_idx").on(t.departmentId)]
+);
+
+/**
+ * Server-side authentication sessions. `userId` is the effective identity and
+ * `actorId` is the real authenticated administrator during impersonation.
+ * Cookies carry only the random session id and expiry, never either user id.
+ */
+export const sessions = sqliteTable(
+  "sessions",
+  {
+    id: text("id").primaryKey(),
+    userId: integer("user_id").notNull().references(() => users.id),
+    actorId: integer("actor_id").notNull().references(() => users.id),
+    createdAt: text("created_at").notNull().default(sql`(CURRENT_TIMESTAMP)`),
+    expiresAt: text("expires_at").notNull(),
+    revokedAt: text("revoked_at"),
+  },
+  (t) => [
+    index("sessions_user_idx").on(t.userId),
+    index("sessions_actor_idx").on(t.actorId),
+    index("sessions_expires_idx").on(t.expiresAt),
+  ],
 );
 
 /**
@@ -210,6 +233,35 @@ export const documentVersions = sqliteTable(
 );
 
 /**
+ * Durable OCR work keyed to exact document content. A new storage key gets a new
+ * job, while retries share one row and a bounded lease instead of duplicating work.
+ */
+export const ocrJobs = sqliteTable(
+  "ocr_jobs",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    documentId: integer("document_id")
+      .notNull()
+      .references(() => documents.id, { onDelete: "cascade" }),
+    storageKey: text("storage_key").notNull(),
+    status: text("status", { enum: ["pending", "running", "done", "failed"] })
+      .notNull()
+      .default("pending"),
+    attempts: integer("attempts").notNull().default(0),
+    leaseOwner: text("lease_owner"),
+    leaseExpiresAt: text("lease_expires_at"),
+    lastError: text("last_error"),
+    createdAt: text("created_at").notNull().default(sql`(CURRENT_TIMESTAMP)`),
+    updatedAt: text("updated_at").notNull().default(sql`(CURRENT_TIMESTAMP)`),
+  },
+  (t) => [
+    unique("ocr_jobs_document_storage_unique").on(t.documentId, t.storageKey),
+    index("ocr_jobs_document_idx").on(t.documentId),
+    index("ocr_jobs_status_lease_idx").on(t.status, t.leaseExpiresAt),
+  ],
+);
+
+/**
  * Append-only audit trail. Every significant action (create, update,
  * delete, approve, etc.) is recorded here. Never updated or deleted.
  */
@@ -233,9 +285,11 @@ export const auditLogs = sqliteTable(
 
 export type Department = typeof departments.$inferSelect;
 export type User = typeof users.$inferSelect;
+export type Session = typeof sessions.$inferSelect;
 export type Folder = typeof folders.$inferSelect;
 export type Tag = typeof tags.$inferSelect;
 export type Document = typeof documents.$inferSelect;
+export type OcrJob = typeof ocrJobs.$inferSelect;
 export type AuditLog = typeof auditLogs.$inferSelect;
 /**
  * Document approval workflow requests. A requester assigns an approver;

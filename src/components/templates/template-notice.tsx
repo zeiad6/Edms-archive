@@ -8,6 +8,7 @@ export function TemplateNotice({ msg }: TemplateNoticeProps) {
   if (!msg) return null;
   return (
     <div
+      role={msg.type === "err" ? "alert" : "status"}
       className={`mb-4 flex items-center gap-2 rounded-xl px-4 py-3 text-sm ${
         msg.type === "ok"
           ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/30 dark:text-emerald-400"

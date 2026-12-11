@@ -38,6 +38,9 @@ async function snapshot({ db, sql }: Awaited<ReturnType<typeof boot>>) {
   )) as Array<{ name: string }>;
   const rows: Record<string, unknown[]> = {};
   for (const { name } of tables) {
+    // FTS5 shadow tables are derived structures, not user records, and do not
+    // share a rowid schema. Validate their content through search tests instead.
+    if (name.startsWith("documents_fts")) continue;
     rows[name] = await db.all(sql.raw(`SELECT * FROM "${name}" ORDER BY rowid`));
   }
   const files: Record<string, string> = {};

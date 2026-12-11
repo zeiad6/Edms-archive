@@ -5,7 +5,7 @@ import { useLang } from "@/components/lang-provider";
 import { memo, useMemo, useState } from "react";
 import Link from "next/link";
 import { ChevronLeft, Folder, FolderOpen, Files } from "lucide-react";
-import { cn } from "@/lib/format";
+import { cn, formatNumber } from "@/lib/format";
 
 export interface FolderNode {
   id: number;
@@ -16,36 +16,54 @@ export interface FolderNode {
   docCount: number;
 }
 
-/** Module-scope comparator — stable identity, no re-creation per render. */
 const byName = (a: FolderNode, b: FolderNode) => a.name.localeCompare(b.name, "ar");
+const NO_CHILDREN: FolderNode[] = [];
+type ChildrenByParent = ReadonlyMap<number | null, FolderNode[]>;
 
 export function FolderTree({ folders }: { folders: FolderNode[] }) {
-  useLang(); // re-render on language toggle
-  const roots = folders.filter((f) => f.parentId === null).sort(byName);
+  useLang();
+  const childrenByParent = useMemo(() => {
+    const indexed = new Map<number | null, FolderNode[]>();
+    for (const folder of folders) {
+      const siblings = indexed.get(folder.parentId);
+      if (siblings) siblings.push(folder);
+      else indexed.set(folder.parentId, [folder]);
+    }
+    for (const siblings of indexed.values()) siblings.sort(byName);
+    return indexed;
+  }, [folders]);
+
   return (
     <div className="space-y-1">
       <Link
         href="/documents"
         className="flex items-center gap-2.5 rounded-xl border border-dashed border-border bg-muted/40 px-3 py-2.5 text-sm font-medium text-muted-foreground shadow-soft transition hover:border-primary/30 hover:bg-muted hover:text-foreground hover:shadow-card"
       >
-        <Files className="h-4 w-4" />
+        <Files className="h-4 w-4" aria-hidden />
         <span className="flex-1">{t("كل المستندات")}</span>
       </Link>
-      {roots.map((node) => (
-        <TreeNode key={node.id} node={node} all={folders} depth={0} />
+      {(childrenByParent.get(null) ?? NO_CHILDREN).map((node) => (
+        <TreeNode key={node.id} node={node} childrenByParent={childrenByParent} depth={0} />
       ))}
     </div>
   );
 }
 
-/** Memoized node — re-renders only when its own node/all/depth change, not on sibling toggles. */
-const TreeNode = memo(function TreeNode({ node, all, depth }: { node: FolderNode; all: FolderNode[]; depth: number }) {
-  const [open, setOpen] = useState(true);
-  const children = useMemo(
-    () => all.filter((f) => f.parentId === node.id).sort(byName),
-    [all, node.id]
-  );
+const TreeNode = memo(function TreeNode({
+  node,
+  childrenByParent,
+  depth,
+}: {
+  node: FolderNode;
+  childrenByParent: ChildrenByParent;
+  depth: number;
+}) {
+  const { lang } = useLang();
+  // Keep the useful first levels visible without expanding a deep tree at once.
+  const [open, setOpen] = useState(depth < 2);
+  const children = childrenByParent.get(node.id) ?? NO_CHILDREN;
   const hasChildren = children.length > 0;
+  const childrenId = `folder-children-${node.id}`;
 
   return (
     <div>
@@ -55,20 +73,23 @@ const TreeNode = memo(function TreeNode({ node, all, depth }: { node: FolderNode
       >
         {hasChildren ? (
           <button
-            onClick={() => setOpen((o) => !o)}
-            aria-label={open ? t("طي المجلد") : t("توسيع المجلد")}
+            type="button"
+            onClick={() => setOpen((current) => !current)}
+            aria-label={`${open ? t("طي المجلد") : t("توسيع المجلد")}: ${node.name}`}
+            aria-expanded={open}
+            aria-controls={childrenId}
             className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition hover:bg-accent hover:text-foreground"
           >
-            <ChevronLeft className={cn("h-4 w-4 transition-transform", open && "-rotate-90")} />
+            <ChevronLeft className={cn("h-4 w-4 transition-transform", open && "-rotate-90")} aria-hidden />
           </button>
         ) : (
-          <span className="h-6 w-6 shrink-0" />
+          <span className="h-6 w-6 shrink-0" aria-hidden />
         )}
         <span
           className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg shadow-soft ring-1 ring-inset ring-black/5"
           style={{ backgroundColor: `${node.deptColor ?? "#64748b"}1f`, color: node.deptColor ?? "#64748b" }}
         >
-          {open && hasChildren ? <FolderOpen className="h-4 w-4" /> : <Folder className="h-4 w-4" />}
+          {open && hasChildren ? <FolderOpen className="h-4 w-4" aria-hidden /> : <Folder className="h-4 w-4" aria-hidden />}
         </span>
         <Link
           href={`/documents?folder=${node.id}`}
@@ -83,16 +104,16 @@ const TreeNode = memo(function TreeNode({ node, all, depth }: { node: FolderNode
         <span
           className={cn(
             "tnum shrink-0 rounded-md px-1.5 py-0.5 text-[11px] font-bold",
-            node.docCount > 0 ? "bg-primary/10 text-primary" : "bg-muted text-muted-foreground"
+            node.docCount > 0 ? "bg-primary/10 text-primary" : "bg-muted text-muted-foreground",
           )}
         >
-          {node.docCount}
+          {formatNumber(node.docCount, lang)}
         </span>
       </div>
       {hasChildren && open && (
-        <div>
+        <div id={childrenId}>
           {children.map((child) => (
-            <TreeNode key={child.id} node={child} all={all} depth={depth + 1} />
+            <TreeNode key={child.id} node={child} childrenByParent={childrenByParent} depth={depth + 1} />
           ))}
         </div>
       )}

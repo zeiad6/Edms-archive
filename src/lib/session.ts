@@ -1,91 +1,105 @@
 /**
- * Session-cookie contract for the demo (cookie-based) auth.
+ * Signed session-cookie contract shared by the Next proxy and server actions.
  *
- * Single source of truth shared by `src/proxy.ts`, `src/actions/auth.ts` and
- * `src/lib/server.ts` so the cookie name, attributes and signing scheme can
- * never drift between the writer/reader sites.
- *
- * Cookies are HMAC-SHA256 signed (`<uid>.<signature>`, base64url) with
- * `AUTH_SECRET` so a plain `edms_uid=1` can no longer be forged by a visitor.
- * Next.js 16 runs `proxy.ts` on the Node.js runtime, so `node:crypto` is
- * available in every consumer of this module.
+ * The cookie contains `<base64url(JSON)>.<base64url(HMAC-SHA256)>`. The JSON
+ * payload is `{ "v": 1, "sid": "<random session id>", "exp": <epoch-ms> }`.
+ * It intentionally contains no user id: the effective user and real actor are
+ * loaded from the server-side `sessions` table on every request. Legacy
+ * `<uid>.<signature>` cookies fail JSON parsing and are therefore invalidated.
  */
 
-import crypto from "crypto";
+import crypto from "node:crypto";
 import "./env";
 
 export const SESSION_COOKIE = "edms_uid" as const;
+/** Internal proxy-overwritten marker; never trust a client-supplied copy. */
+export const LOGIN_CONTEXT_HEADER = "x-edms-login-page" as const;
+export const API_CONTEXT_HEADER = "x-edms-api-request" as const;
+export const SESSION_TTL_SECONDS = 60 * 60 * 24 * 30;
+export const SESSION_ID_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 
 const isProduction = process.env.NODE_ENV === "production";
+const usesLoopbackHttp = !!process.env.EDMS_LOOPBACK_TOKEN?.trim();
 
 export const SESSION_COOKIE_OPTIONS = {
   path: "/",
   httpOnly: true,
   sameSite: "strict" as const,
-  // Secure cookies are only accepted over HTTPS — browsers silently drop
-  // Secure cookies from insecure origins, which would make switchUser/
-  // logoutUser appear to do nothing. Dev/test keep `secure: false` so the
-  // plain-HTTP demo keeps working; production must serve over HTTPS.
-  secure: isProduction,
-  maxAge: 60 * 60 * 24 * 30, // 30 days
+  // Electron's authenticated loopback server is plain HTTP. Setting Secure in
+  // that mode makes the browser drop the cookie; normal production HTTPS keeps
+  // the Secure attribute enabled.
+  secure: isProduction && !usesLoopbackHttp,
+  maxAge: SESSION_TTL_SECONDS,
 };
 
-/**
- * Fail-fast secret resolution. AUTH_SECRET MUST be set in production.
- * Only NODE_ENV=test may use a short non-production test secret.
- */
+export interface VerifiedSessionCookie {
+  sessionId: string;
+  expiresAt: string;
+}
+
+interface SessionCookiePayload {
+  v: 1;
+  sid: string;
+  exp: number;
+}
+
+/** Fail-fast secret resolution. Only tests may use the local test secret. */
 function getSecret(): string {
   const secret = process.env.AUTH_SECRET?.trim();
   if (secret) return secret;
   if (process.env.NODE_ENV === "test") return "test-only-secret";
   throw new Error(
-    "[session] AUTH_SECRET is missing — set a 32+ byte AUTH_SECRET env var before boot."
+    "[session] AUTH_SECRET is missing — set a 32+ byte AUTH_SECRET env var before boot.",
   );
 }
 
-/**
- * Sign a session cookie value: `<uid>.<hmac>` where the HMAC is
- * SHA-256 of the uid keyed with `AUTH_SECRET`, encoded base64url (43 chars,
- * no padding).
- *
- * @param uid - The user identifier to bind to the signature.
- * @returns The signed cookie value.
- */
-export function signSession(uid: string): string {
-  const signature = crypto
-    .createHmac("sha256", getSecret())
-    .update(uid)
-    .digest("base64url");
-  return `${uid}.${signature}`;
+function signature(payload: string): string {
+  return crypto.createHmac("sha256", getSecret()).update(payload).digest("base64url");
+}
+
+/** Sign a server-issued random session id and its database-backed expiry. */
+export function signSession(sessionId: string, expiresAt: string): string {
+  const expiresAtMs = Date.parse(expiresAt);
+  if (!SESSION_ID_PATTERN.test(sessionId) || !Number.isFinite(expiresAtMs)) {
+    throw new Error("[session] invalid server session id or expiry");
+  }
+  const payload: SessionCookiePayload = { v: 1, sid: sessionId, exp: expiresAtMs };
+  const encoded = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
+  return `${encoded}.${signature(encoded)}`;
 }
 
 /**
- * Verify a signed session cookie value. Returns the bound uid when the
- * signature matches, `null` otherwise (missing/tampered/malformed).
- *
- * Comparison is timing-safe so an attacker cannot measure the secret by
- * diffing response times.
- *
- * @param token - The raw cookie value (`<uid>.<signature>`).
- * @returns The verified uid, or null when the token is not authentic.
+ * Verify cookie structure, HMAC and expiry. Database revocation and active-user
+ * checks are deliberately performed later by `session-store.ts`; a successful
+ * result here is only a preliminary proxy gate.
  */
-export function verifySession(token: string): string | null {
-  if (!token || token.length > 200) return null;
+export function verifySession(token: string, now = Date.now()): VerifiedSessionCookie | null {
+  if (!token || token.length > 512) return null;
   const dot = token.lastIndexOf(".");
   if (dot <= 0 || dot === token.length - 1) return null;
-  const uid = token.slice(0, dot);
-  const signature = token.slice(dot + 1);
+  const encoded = token.slice(0, dot);
+  const suppliedSignature = token.slice(dot + 1);
+  if (!/^[A-Za-z0-9_-]{43}$/.test(suppliedSignature)) return null;
 
-  // SHA-256 HMAC in base64url is exactly 43 chars — reject anything else
-  // before doing any crypto work.
-  if (!/^[A-Za-z0-9_-]{43}$/.test(signature)) return null;
+  const expectedSignature = signature(encoded);
+  const a = Buffer.from(suppliedSignature);
+  const b = Buffer.from(expectedSignature);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
 
-  const expected = crypto
-    .createHmac("sha256", getSecret())
-    .update(uid)
-    .digest("base64url");
-  const a = Buffer.from(signature);
-  const b = Buffer.from(expected);
-  if (a.length !== b.length) return null;
-  return crypto.timingSafeEqual(a, b) ? uid : null;
+  try {
+    const payload = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8")) as Partial<SessionCookiePayload>;
+    if (
+      payload.v !== 1 ||
+      typeof payload.sid !== "string" ||
+      !SESSION_ID_PATTERN.test(payload.sid) ||
+      typeof payload.exp !== "number" ||
+      !Number.isSafeInteger(payload.exp) ||
+      payload.exp <= now
+    ) {
+      return null;
+    }
+    return { sessionId: payload.sid, expiresAt: new Date(payload.exp).toISOString() };
+  } catch {
+    return null;
+  }
 }

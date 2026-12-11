@@ -79,7 +79,7 @@ export async function ApprovalsTabContent({
         <p className="text-xs text-muted-foreground">{ts(lang, "لم يُقدّم أي طلب موافقة بعد.")}</p>
       )}
       {canRequest && (
-        <form action={submitForApproval} className="space-y-2 pt-1">
+        <form action={async (formData) => { await submitForApproval(formData); }} className="space-y-2 pt-1">
           <input type="hidden" name="documentId" value={docId} />
           <div className="space-y-1">
             <label className="text-[11px] font-semibold text-muted-foreground">{ts(lang, "المسؤول عن الموافقة")}</label>

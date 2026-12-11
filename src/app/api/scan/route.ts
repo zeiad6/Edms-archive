@@ -1,9 +1,11 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { randomInt, randomUUID } from "node:crypto";
 import { readFile, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { NextResponse } from "next/server";
+import sharp from "sharp";
 import { getCurrentUser } from "@/lib/server";
 import { makeScanSvg } from "@/lib/doc-svg";
 
@@ -28,7 +30,7 @@ export async function GET() {
     return NextResponse.json({ error: "غير مصرح" }, { status: 401 });
   }
 
-  const out = path.join(tmpdir(), `edms-wia-${Date.now()}.jpg`);
+  const out = path.join(tmpdir(), `edms-wia-${randomUUID()}.jpg`);
   // The Electron shell sets EDMS_SCRIPTS_DIR (the packaged script lives in
   // resources next to the app; inside an asar it is not directly executable).
   const script = process.env.EDMS_SCRIPTS_DIR
@@ -58,7 +60,7 @@ export async function GET() {
   }
 
   // Fallback: generated sample page (offline, no hardware needed).
-  const n = Math.floor(Math.random() * 9000) + 1000;
+  const n = randomInt(1000, 10_000);
   const docNumber = `SIM-${new Date().getFullYear()}-${n}`;
   const svg = makeScanSvg({
     title: "صفحة تجريبية من محاكاة المسح",
@@ -70,9 +72,19 @@ export async function GET() {
       "عند توصيل طابعة أو ماسح ضوئي سيُستخدم الجهاز الحقيقي تلقائياً بدل هذه العينة.",
     ],
   });
-  return NextResponse.json({
-    image: `data:image/svg+xml;base64,${Buffer.from(svg, "utf-8").toString("base64")}`,
-    docNumber,
-    simulated: true,
-  });
+  try {
+    // The single-page archive action accepts raster images only. Rasterize the
+    // generated SVG here rather than returning a page that cannot be saved.
+    const png = await sharp(Buffer.from(svg, "utf-8")).png().toBuffer();
+    return NextResponse.json({
+      image: `data:image/png;base64,${png.toString("base64")}`,
+      docNumber,
+      simulated: true,
+    });
+  } catch {
+    return NextResponse.json(
+      { error: "تعذر توليد صورة المحاكاة بصيغة صالحة للحفظ" },
+      { status: 500 },
+    );
+  }
 }

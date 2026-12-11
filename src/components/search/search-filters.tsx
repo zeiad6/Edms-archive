@@ -22,6 +22,9 @@ export interface SearchFiltersProps {
   onDateFromChange: (v: string) => void;
   onDateToChange: (v: string) => void;
   onClearAll: () => void;
+  optionsLoading: boolean;
+  optionsError: boolean;
+  onRetryOptions: () => void;
 }
 
 export function SearchFilters({
@@ -42,6 +45,9 @@ export function SearchFilters({
   onDateFromChange,
   onDateToChange,
   onClearAll,
+  optionsLoading,
+  optionsError,
+  onRetryOptions,
 }: SearchFiltersProps) {
   useLang(); // re-render on language toggle
   return (
@@ -51,6 +57,16 @@ export function SearchFilters({
           <Filter className="h-3.5 w-3.5 text-primary" />{tr("خيارات البحث المتقدم")}</span>
         <button type="button" onClick={onClearAll} className="text-xs text-rose-500 hover:text-rose-400">{tr("إزالة الكل")}</button>
       </div>
+
+      {optionsError && (
+        <div role="alert" className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-danger/20 bg-danger/10 px-3 py-2 text-xs text-danger">
+          <span>{tr("حدث خطأ في الاتصال بالخادم")}</span>
+          <button type="button" onClick={onRetryOptions} className="font-bold underline underline-offset-4">
+            {tr("إعادة المحاولة")}
+          </button>
+        </div>
+      )}
+      {optionsLoading && <output className="sr-only">{tr("جارٍ التحميل...")}</output>}
 
       <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-4">
         {/* Doc types */}
@@ -71,6 +87,7 @@ export function SearchFilters({
                   key={t}
                   type="button"
                   onClick={() => onToggleType(t)}
+                  aria-pressed={active}
                   className={cn(
                     "rounded-lg px-2.5 py-1 text-xs font-medium ring-1 ring-inset transition-all duration-150",
                     active
@@ -78,7 +95,7 @@ export function SearchFilters({
                       : "text-muted-foreground ring-transparent hover:bg-background hover:ring-border/60"
                   )}
                 >
-                  {t}
+                  {tr(t)}
                 </button>
               );
             })}
@@ -103,6 +120,7 @@ export function SearchFilters({
                   key={d.id}
                   type="button"
                   onClick={() => onToggleDept(d.id)}
+                  aria-pressed={active}
                   className={cn(
                     "flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs font-medium text-start transition-colors duration-150",
                     active
@@ -115,7 +133,11 @@ export function SearchFilters({
                 </button>
               );
             })}
-            {departments.length === 0 && <span className="text-[10px] text-muted-foreground">{tr("جارٍ التحميل...")}</span>}
+            {departments.length === 0 && !optionsError && (
+              <span className="text-[10px] text-muted-foreground">
+                {optionsLoading ? tr("جارٍ التحميل...") : tr("لا توجد نتائج")}
+              </span>
+            )}
           </div>
         </div>
 
@@ -137,6 +159,7 @@ export function SearchFilters({
                   key={t.id}
                   type="button"
                   onClick={() => onToggleTag(t.id)}
+                  aria-pressed={active}
                   className={cn(
                     "flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs font-medium text-start transition-colors duration-150",
                     active
@@ -152,7 +175,11 @@ export function SearchFilters({
                 </button>
               );
             })}
-            {tags.length === 0 && <span className="text-[10px] text-muted-foreground">{tr("جارٍ التحميل...")}</span>}
+            {tags.length === 0 && !optionsError && (
+              <span className="text-[10px] text-muted-foreground">
+                {optionsLoading ? tr("جارٍ التحميل...") : tr("لا توجد نتائج")}
+              </span>
+            )}
           </div>
         </div>
 
@@ -175,6 +202,7 @@ export function SearchFilters({
                     key={s}
                     type="button"
                     onClick={() => onToggleStatus(s)}
+                    aria-pressed={active}
                     className={cn(
                       "rounded-lg px-2.5 py-1 text-xs font-medium ring-1 ring-inset transition-all duration-150",
                       active
@@ -182,29 +210,33 @@ export function SearchFilters({
                         : "text-muted-foreground ring-transparent hover:bg-background hover:ring-border/60"
                     )}
                   >
-                    {STATUS_META[s]?.label || s}
+                    {tr(STATUS_META[s]?.label || s)}
                   </button>
                 );
               })}
             </div>
           </div>
           <div>
-            <label className="mb-1.5 block text-[11px] font-semibold text-muted-foreground">{tr("نطاق التاريخ")}</label>
-            <div className="flex gap-2">
+            <div id="advanced-search-date-label" className="mb-1.5 text-[11px] font-semibold text-muted-foreground">{tr("نطاق التاريخ")}</div>
+            <fieldset className="flex gap-2" aria-labelledby="advanced-search-date-label">
+              <label htmlFor="advanced-search-date-from" className="sr-only">{tr("من")}</label>
               <input
+                id="advanced-search-date-from"
                 type="date"
                 value={dateFrom}
                 onChange={(e) => onDateFromChange(e.target.value)}
                 className="w-full rounded-xl border border-border bg-card px-2.5 py-2 text-xs text-foreground shadow-sm outline-none transition-all duration-150 hover:border-primary/25 focus:border-primary/40 focus:ring-2 focus:ring-primary/20"
               />
-              <span className="self-center text-[10px] text-muted-foreground">{tr("إلى")}</span>
+              <span className="self-center text-[10px] text-muted-foreground" aria-hidden>{tr("إلى")}</span>
+              <label htmlFor="advanced-search-date-to" className="sr-only">{tr("إلى")}</label>
               <input
+                id="advanced-search-date-to"
                 type="date"
                 value={dateTo}
                 onChange={(e) => onDateToChange(e.target.value)}
                 className="w-full rounded-xl border border-border bg-card px-2.5 py-2 text-xs text-foreground shadow-sm outline-none transition-all duration-150 hover:border-primary/25 focus:border-primary/40 focus:ring-2 focus:ring-primary/20"
               />
-            </div>
+            </fieldset>
           </div>
         </div>
       </div>

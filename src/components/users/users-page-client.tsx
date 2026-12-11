@@ -15,17 +15,20 @@ export function UsersPageClient({
   rows,
   departments: depts,
   currentUserId,
+  canManage,
 }: {
   rows: UserRow[];
   departments: { id: number; name: string }[];
   currentUserId?: number;
+  canManage: boolean;
 }) {
   useLang(); // re-render on language toggle
   const [view, setView] = useState<ViewMode>("table");
 
   return (
     <div className="space-y-3">
-      <div className="flex items-center justify-end">
+      {canManage && (
+        <div className="flex items-center justify-end">
         <div
           dir="ltr"
           className="flex items-center gap-1 rounded-lg border border-border bg-card p-0.5"
@@ -57,12 +60,13 @@ export function UsersPageClient({
             <LayoutGrid className="h-4 w-4" />
           </button>
         </div>
-      </div>
+        </div>
+      )}
 
-      {view === "table" ? (
+      {canManage && view === "table" ? (
         <UsersGrid rows={rows} departments={depts} currentUserId={currentUserId} />
       ) : (
-        <UsersCards rows={rows} departments={depts} currentUserId={currentUserId} />
+        <UsersCards rows={rows} departments={depts} currentUserId={currentUserId} canManage={canManage} />
       )}
     </div>
   );
