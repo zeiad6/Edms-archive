@@ -42,6 +42,9 @@ Backward-compatible architectural, security, reliability, UI, and cloud-engineer
 - Fixed destructive trash confirmation scope, disabled-user state, reports totals, search races/highlighting, selection scope, quick-preview accessibility, grids, and locale formatting.
 - Added server-authoritative language initialization, system-theme following, keyboard/focus improvements, error/empty states, and indexed hot paths.
 - Continued scanner/upload/PDF lifecycle, cancellation, accessibility, and failure-state corrections with hosted browser evidence.
+- Added ranged full-document viewing, bounded rendering, page thumbnails/search, rotation/fit/print behavior, modal keyboard/focus handling, and print-media regression coverage.
+- Added DPR-correct drawn, typed, and uploaded signatures with document-scoped authorization, image-byte checks, save-state protection, idempotent retries, and English/Arabic labels.
+- Made scanner simulation provenance explicit and required separate confirmation before test pages can be deposited.
 
 ### Dependencies and cloud engineering
 
@@ -49,6 +52,7 @@ Backward-compatible architectural, security, reliability, UI, and cloud-engineer
 - Removed unused runtime/tooling dependencies and added only the required browser, coverage, SBOM/license, and PDF-rasterization tooling.
 - Added reusable CI, security, database, browser E2E, performance, Windows candidate, and signed-release workflows with pinned actions/tools/OCR inputs and retained artifacts.
 - Added SBOM/license checks, CodeQL, dependency review, secret scanning, coverage, benchmarks, and hosted lockfile regeneration.
+- Disabled dependency lifecycle scripts during frozen CI installs, confined report paths and their symlink targets to the repository, and added CI utility security tests.
 
 ### Documentation
 

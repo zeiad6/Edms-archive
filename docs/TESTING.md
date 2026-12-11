@@ -6,7 +6,7 @@ All automated validation runs on GitHub-hosted infrastructure. The owner does no
 
 | Workflow | Purpose and retained evidence |
 |---|---|
-| `ci.yml` | Frozen install, TypeScript, whole-repository ESLint, Vitest, Electron main tests, coverage, repository/worker validation, and production build. Artifacts: coverage, repository validation, build logs/manifest. |
+| `ci.yml` | Frozen install without lifecycle scripts, TypeScript, whole-repository ESLint, Vitest, Electron main and CI utility tests, coverage, repository/worker validation, and production build. Artifacts: coverage, repository validation, build logs/manifest. |
 | `security.yml` | Production/full-tree audits, secret scanning with SARIF, CodeQL JavaScript/Actions, PR dependency review, CycloneDX SBOM and license policy. Artifacts: audits, SBOM/license report, code-scanning results. |
 | `database-compatibility.yml` | Fresh/legacy migration, WAL, rollback/restore, and isolated seed invariants. Artifacts: compatibility and seed logs. |
 | `e2e.yml` | Production Chromium fresh activation, login/logout/revocation, document upload/search/preview/download, backup validation, Arabic/English and axe checks. Artifacts: screenshots, traces, videos on failure, HTML/JSON reports. |
@@ -29,7 +29,8 @@ Tests exercise real temporary libSQL databases and filesystem fixtures for:
 - Unique bootstrap and forced different password, legacy hash preservation, sessions/revocation/expiry/actor identity, last-admin and inactive state.
 - Schema migration, verified snapshots, custom database paths, live WAL preservation, corrupt/future DB rejection, and pending restore conflicts.
 - Document creation/version validation, real approval actions and concurrency, CSV atomicity, export streams/names, deletion retry, reports, and trash totals.
-- Electron exact-origin/IPC/navigation, username-only secure-store migration/deletion, and `AUTH_SECRET` persistence.
+- Electron exact-origin/IPC/navigation, username-only secure-store migration/deletion, `AUTH_SECRET` persistence, cleanup-error preservation, effective-secret and chunk-boundary startup-log redaction.
+- CI report path confinement including symlink targets, PDF canvas bounds/viewer controls, and DPR-independent signature geometry.
 - Search request coordination, highlighting, selection reconciliation, locale formatting, and OCR/FTS logic.
 
 The old copied `mayActOnApproval` helper is not accepted as approval coverage. Coverage collection uses a matching V8 provider and uploads LCOV; the initial 30% floor is a baseline, not a target for security-critical modules.
@@ -41,8 +42,8 @@ The old copied `mayActOnApproval` helper is not accepted as approval coverage. C
 The suite verifies:
 
 - Fresh unique administrator activation, old-secret rejection, forced password change, logout and session replay rejection.
-- Real PDF upload, FTS result, document page, download, and ZIP/database/storage backup.
-- Arabic RTL/English LTR synchronization, real screenshots, and zero critical/serious axe violations.
+- Real PDF upload, FTS result, document page, full viewer rendering/rotation/fit/focus restoration, print-media visibility, typed signature creation and idempotent retry, download, and ZIP/database/storage backup.
+- Arabic RTL/English LTR synchronization, explicit English simulation-provenance consent, real screenshots, and zero critical/serious axe violations.
 
 Additional browser/physical-engine results are required before claiming all routes, camera behavior, PDF rendering, backup/restore restart, or screen-reader support.
 
