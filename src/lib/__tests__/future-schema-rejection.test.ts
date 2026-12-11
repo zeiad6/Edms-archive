@@ -1,7 +1,8 @@
 // @vitest-environment node
 // Regression test: a database with a future user_version must be rejected
-// before any write, leaving the database unchanged and surfacing an
-// actionable downgrade/recovery message.
+// before any migration write. The main database file is expected to stay
+// unchanged; WAL/SHM sidecars are not asserted here because opening the
+// database can create them without migrating the schema.
 import { describe, it, expect, vi, afterAll } from "vitest";
 import { createClient } from "@libsql/client";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -273,7 +274,8 @@ describe("future-schema rejection (user_version > TARGET_SCHEMA_VERSION)", () =>
     // The boot must throw before any migration transaction starts
     await expect(ensureSeeded()).rejects.toThrow(/أحدث.*مدعوم|newer.*supported/i);
 
-    // Verify the database file was not modified (no writes occurred)
+    // Verify the main database file was not migrated or written by the
+    // rejection path. WAL/SHM sidecars are intentionally not asserted.
     const sizeAfter = statSync(dbFile).size;
     expect(sizeAfter).toBe(sizeBefore);
 
