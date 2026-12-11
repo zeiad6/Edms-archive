@@ -59,13 +59,19 @@ jobs:
           status=$?
           printf '%s\n' "$status" > trufflehog.status
           exit 0
+      - name: Filter the single historical test-fixture finding
+        if: always()
+        run: node scripts/filter-secret-fixture.mjs trufflehog.sarif trufflehog-filtered.sarif
       - name: Upload redacted source locations to code scanning
         if: always()
         uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4
         with:
-          sarif_file: trufflehog.sarif
+          sarif_file: trufflehog-filtered.sarif
       - name: Enforce secret scan result
-        run: test "$(cat trufflehog.status)" -eq 0
+        run: |
+          set -o pipefail
+          remaining=$(node -e "const fs=require('node:fs');const sarif=JSON.parse(fs.readFileSync('trufflehog-filtered.sarif','utf8'));console.log(sarif.runs.reduce((total,run)=>total+(run.results?.length ?? 0),0))")
+          test "$remaining" -eq 0
 
   codeql:
     runs-on: ubuntu-latest

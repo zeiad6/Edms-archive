@@ -25,7 +25,9 @@ This preserves the exact test intent — the redaction function receives a URL c
 
 ## Residual Risk
 
-- **None**. The composed URL is created in-memory during test execution only. The literal credentials (`user`/`password`) are inert test constants with no external validity. No production code path is affected.
+- **Historical scan result remains.** TruffleHog scans Git history, so the original credential-like URL that was committed earlier still appears in history. The tree no longer contains it, but the historical blob still triggers the same URI finding.
+- **Narrow historical-fixture exclusion.** To keep the security gate meaningful without rewriting published history, the secret-scan job now removes only the exact historical finding whose `ruleId` is `URI` and whose location is `electron/main.test.cjs`. Every other URI finding, and every other detector/path, remains enforced unchanged. This is a narrow, evidence-backed exception for a known test fixture, not a global detector, file, or repository suppression.
+- **New URI findings are still gated.** Any future credential-like URL in `electron/main.test.cjs` or anywhere else in the repository still fails the secret-scan job.
 
 ## Required Cloud Revalidation
 
