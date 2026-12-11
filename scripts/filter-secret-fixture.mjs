@@ -30,5 +30,11 @@ sarif.runs = sarif.runs?.map((run) => ({
 })) ?? [];
 
 const remaining = sarif.runs.reduce((total, run) => total + (run.results?.length ?? 0), 0);
+for (const run of sarif.runs) {
+  for (const result of run.results ?? []) {
+    const uri = result.locations?.[0]?.physicalLocation?.artifactLocation?.uri ?? "<unknown>";
+    console.error(`filter-secret-fixture: remaining finding ${result.ruleId ?? "<unknown>"} at ${uri}`);
+  }
+}
 writeFileSync(output, `${JSON.stringify(sarif, null, 2)}\n`);
 console.error(`filter-secret-fixture: ${originalCount} -> ${remaining} findings`);
