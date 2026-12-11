@@ -10,17 +10,19 @@ const state = vi.hoisted(() => {
 });
 
 vi.mock("archiver", () => ({
-  ZipArchive: vi.fn(() => ({
-    on: (event: string, handler: (error: unknown) => void) => {
-      if (event === "error") state.errorHandlers.push(handler);
-    },
-    pipe: () => {},
-    append: () => {},
-    finalize: () => {
-      for (const handler of state.errorHandlers) handler(state.archiveError);
-      return Promise.reject(state.archiveError);
-    },
-  })),
+  ZipArchive: vi.fn(function ZipArchive() {
+    return {
+      on: (event: string, handler: (error: unknown) => void) => {
+        if (event === "error") state.errorHandlers.push(handler);
+      },
+      pipe: () => {},
+      append: () => {},
+      finalize: () => {
+        for (const handler of state.errorHandlers) handler(state.archiveError);
+        return Promise.reject(state.archiveError);
+      },
+    };
+  }),
 }));
 
 import { buildXlsxBuffer } from "../xlsx";

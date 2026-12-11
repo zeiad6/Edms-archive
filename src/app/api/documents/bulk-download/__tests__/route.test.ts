@@ -127,7 +127,8 @@ describe("bulk ZIP streams", () => {
 
   it("retries disambiguation when the id-suffixed candidate is already used", () => {
     const used = new Set<string>();
-    expect(uniqueZipName({ id: 1, originalName: "same-2.pdf", fileName: "same-2.pdf" }, used)).toBe("same-2.pdf");
+    expect(uniqueZipName({ id: 2, originalName: "same.pdf", fileName: "same.pdf" }, used)).toBe("same.pdf");
+    expect(uniqueZipName({ id: 2, originalName: "same.pdf", fileName: "same.pdf" }, used)).toBe("same-2.pdf");
     expect(uniqueZipName({ id: 2, originalName: "same.pdf", fileName: "same.pdf" }, used)).toBe("same-2-2.pdf");
   });
 });
