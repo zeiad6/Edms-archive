@@ -11,6 +11,8 @@ interface SaveFormProps {
   docTypes: string[];
   busy: boolean;
   pageCount: number;
+  hasSimulatedPages: boolean;
+  simulatedPageKey: string;
   docNumberRef: React.RefObject<HTMLInputElement | null>;
   onSave: (e: React.FormEvent<HTMLFormElement>) => void;
 }
@@ -22,6 +24,8 @@ export function SaveForm({
   docTypes,
   busy,
   pageCount,
+  hasSimulatedPages,
+  simulatedPageKey,
   docNumberRef,
   onSave,
 }: SaveFormProps) {
@@ -89,6 +93,24 @@ export function SaveForm({
             <textarea name="description" rows={3} placeholder={tr("وصف موجز...")} className={`${INPUT_CLS} resize-y leading-6`} />
           </label>
         </fieldset>
+        {hasSimulatedPages && (
+          <div className="mt-4 rounded-xl bg-amber-500/10 p-3.5 text-xs leading-5 text-amber-800 ring-1 ring-inset ring-amber-500/25 dark:text-amber-300" role="note">
+            <p className="font-bold">{tr("تحتوي القائمة على صفحات محاكاة، وليست مستندات حقيقية.")}</p>
+            <p className="mt-1">{tr("لن تُودع افتراضياً. عند التأكيد ستُحفظ عبارة «محاكاة مسح» مع الوصف لتوضيح مصدرها.")}</p>
+            <label className="mt-3 flex cursor-pointer items-start gap-2 font-semibold text-foreground">
+              <input
+                key={simulatedPageKey}
+                type="checkbox"
+                name="allowSimulated"
+                required
+                disabled={busy}
+                className="mt-1 h-4 w-4 shrink-0 rounded border-border text-primary focus:ring-ring"
+                aria-describedby="simulated-save-warning"
+              />
+              <span id="simulated-save-warning">{tr("أؤكد صراحة إيداع الصفحات التجريبية مع وسمها كمحاكاة")}</span>
+            </label>
+          </div>
+        )}
         <button
           type="submit"
           disabled={busy || !ready}

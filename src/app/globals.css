@@ -597,3 +597,70 @@ table td {
 [data-edms-titlebar-buttons] {
   -webkit-app-region: no-drag;
 }
+
+/* Print only the active document, never the application chrome or viewer tools. */
+@media print {
+  html:has([data-print-viewer="document"]),
+  body:has([data-print-viewer="document"]) {
+    overflow: visible !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+
+  body:has([data-print-viewer="document"]) * {
+    visibility: hidden !important;
+  }
+
+  body:has([data-print-viewer="document"]) [data-print-viewer="document"],
+  body:has([data-print-viewer="document"]) [data-print-viewer="document"] * {
+    visibility: visible !important;
+  }
+
+  [data-print-viewer="document"] {
+    position: static !important;
+    display: block !important;
+    inset: auto !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+
+  [data-print-viewer="document"] header,
+  [data-print-viewer="document"] aside,
+  [data-print-viewer="document"] button,
+  [data-print-viewer="document"] form,
+  [data-print-viewer="document"] nav,
+  [data-print-viewer="document"] input,
+  [data-print-viewer="document"] select,
+  [data-print-viewer="document"] [role="toolbar"] {
+    display: none !important;
+  }
+
+  [data-print-viewer="document"] [data-doc-viewer-body],
+  [data-print-viewer="document"] [data-doc-viewer-content],
+  [data-print-viewer="document"] [data-doc-viewer-content] > div {
+    display: block !important;
+    overflow: visible !important;
+  }
+
+  [data-print-viewer="document"] canvas {
+    display: block !important;
+    max-width: 100% !important;
+    height: auto !important;
+    margin: 0 auto !important;
+    box-shadow: none !important;
+  }
+
+  [data-print-viewer="document"] img {
+    display: block !important;
+    max-width: 100% !important;
+    max-height: none !important;
+    margin: 0 auto !important;
+    box-shadow: none !important;
+    transform: none !important;
+  }
+
+  [data-print-viewer="document"] pre {
+    white-space: pre-wrap !important;
+    color: #000000 !important;
+  }
+}

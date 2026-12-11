@@ -15,11 +15,45 @@ import {
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
-import { isImage, isPdf } from "@/lib/format";
+import { isBrowserImage, isPdf } from "@/lib/format";
+
+export function clampViewerZoom(zoom: number): number {
+  if (!Number.isFinite(zoom)) return 1;
+  return Math.max(0.4, Math.min(3, Number(zoom.toFixed(2))));
+}
+
+/** Convert a rotation to a supported quarter-turn, including negative values. */
+export function normalizeQuarterTurn(rotation: number): number {
+  if (!Number.isFinite(rotation)) return 0;
+  const quarterTurns = Math.round(rotation / 90);
+  return ((quarterTurns * 90) % 360 + 360) % 360;
+}
+
+export function nextClockwiseRotation(rotation: number): number {
+  return (normalizeQuarterTurn(rotation) + 90) % 360;
+}
+
+/** Ratio a transformed element's current visual width to the available width. */
+export function zoomForRenderedWidth(
+  currentZoom: number,
+  availableWidth: number,
+  renderedWidth: number,
+): number {
+  if (
+    !Number.isFinite(currentZoom)
+    || !Number.isFinite(availableWidth)
+    || !Number.isFinite(renderedWidth)
+    || currentZoom <= 0
+    || availableWidth <= 0
+    || renderedWidth <= 0
+  ) return 1;
+  return currentZoom * (availableWidth / renderedWidth);
+}
 
 export interface DocViewerToolbarProps {
   title: string;
   mime: string;
+  ext?: string | null;
   pdfLoading: boolean;
   numPages: number;
   pageNum: number;
@@ -53,9 +87,9 @@ function ZoomControl({
     <div className="ms-1 flex items-center gap-1 rounded-lg bg-white/10 p-1">
       <button
         type="button"
-        onClick={() => onZoomChange(Math.max(0.4, Number((zoom - 0.2).toFixed(2))))}
-        title={t("تصغير")}
-        aria-label={t("تصغير")}
+        onClick={() => onZoomChange(clampViewerZoom(zoom - 0.2))}
+        title={t("تصغير المستند")}
+        aria-label={t("تصغير المستند")}
         className="rounded p-1 text-slate-200 hover:bg-white/10"
       >
         <ZoomOut className="h-4 w-4" />
@@ -65,9 +99,9 @@ function ZoomControl({
       </span>
       <button
         type="button"
-        onClick={() => onZoomChange(Math.min(3, Number((zoom + 0.2).toFixed(2))))}
-        title={t("تكبير")}
-        aria-label={t("تكبير")}
+        onClick={() => onZoomChange(clampViewerZoom(zoom + 0.2))}
+        title={t("تكبير المستند")}
+        aria-label={t("تكبير المستند")}
         className="rounded p-1 text-slate-200 hover:bg-white/10"
       >
         <ZoomIn className="h-4 w-4" />
@@ -118,6 +152,7 @@ function PageNav({
         max={numPages}
         value={pageNum}
         onChange={handlePageInput}
+        aria-label={t("رقم الصفحة")}
         className="w-10 bg-transparent text-center text-[11px] tabular-nums text-white outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
       />
       <span className="text-[11px] text-slate-400">/ {numPages}</span>
@@ -137,6 +172,7 @@ function PageNav({
 export function DocViewerToolbar({
   title,
   mime,
+  ext,
   pdfLoading,
   numPages,
   pageNum,
@@ -166,6 +202,7 @@ export function DocViewerToolbar({
             onClick={onToggleThumbnails}
             title={t("مصغرات الصفحات")}
             aria-label={t("مصغرات الصفحات")}
+            aria-pressed={showThumbnails}
             className={`rounded-lg p-2 transition ${
               showThumbnails ? "bg-indigo-600 text-white" : "bg-white/10 text-slate-200 hover:bg-white/20"
             }`}
@@ -211,7 +248,9 @@ export function DocViewerToolbar({
                   <button
                     type="button"
                     onClick={onNextSearchMatch}
-                    className="tnum rounded bg-white/10 px-1.5 py-0.5 text-[10px] text-slate-200 hover:bg-white/20"
+                    disabled={searchMatchCount === 0}
+                    aria-label={t("النتيجة التالية")}
+                    className="tnum rounded bg-white/10 px-1.5 py-0.5 text-[10px] text-slate-200 hover:bg-white/20 disabled:opacity-50"
                     title={t("النتيجة التالية")}
                   >
                     {searchMatchCount > 0 ? `${searchMatchIndex + 1}/${searchMatchCount}` : "0"}
@@ -233,7 +272,7 @@ export function DocViewerToolbar({
           </>
         )}
 
-        {isImage(mime) && (
+        {isBrowserImage(mime, ext) && (
           <>
             <ZoomControl zoom={zoom} onZoomChange={onZoomChange} onFitWidth={onFitWidth} />
             <button

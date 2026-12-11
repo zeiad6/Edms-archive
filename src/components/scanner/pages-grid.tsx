@@ -3,7 +3,7 @@ import { t } from "@/lib/i18n";
 import { useLang } from "@/components/lang-provider";
 
 import { useEffect, useRef, useState } from "react";
-import { Barcode, ChevronDown, ChevronUp, GripVertical, Trash2 } from "lucide-react";
+import { AlertTriangle, Barcode, ChevronDown, ChevronUp, GripVertical, Loader2, Trash2 } from "lucide-react";
 import { cn } from "@/lib/format";
 import type { ScannedPage } from "@/hooks/use-page-manager";
 
@@ -114,9 +114,21 @@ export function PagesGrid({
                 <span className="tnum">{idx + 1} / {pages.length}</span>
               </div>
 
+              {page.simulated && (
+                <div className="absolute right-1.5 top-1.5 z-10 inline-flex items-center gap-1 rounded-md bg-amber-500 px-1.5 py-0.5 text-[10px] font-bold text-amber-950 shadow-sm">
+                  <AlertTriangle className="h-3 w-3" />
+                  {t("محاكاة")}
+                </div>
+              )}
+              {page.barcodePending && (
+                <div role="status" aria-label={t("جارٍ فحص باركود صفحة {i}", { i: idx + 1 })} className={cn("absolute right-1.5 z-10 rounded-md bg-black/65 p-1 text-white", page.simulated ? "top-8" : "top-1.5")}>
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                </div>
+              )}
+
               {/* Barcode badge */}
               {page.barcode && (
-                <div className="absolute right-1.5 top-1.5 z-10 flex max-w-[55%] items-center gap-1 rounded-md bg-emerald-500/90 px-1.5 py-0.5 text-[10px] font-semibold text-white shadow-sm backdrop-blur">
+                <div className={cn("absolute right-1.5 z-10 flex max-w-[55%] items-center gap-1 rounded-md bg-emerald-500/90 px-1.5 py-0.5 text-[10px] font-semibold text-white shadow-sm backdrop-blur", page.simulated ? "top-8" : "top-1.5")}>
                   <Barcode className="h-3 w-3 shrink-0" />
                   <span className="truncate" title={page.barcode.text}>
                     {page.barcode.text.slice(0, 12)}
@@ -175,7 +187,7 @@ export function PagesGrid({
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src={page.dataUrl}
-                alt={t("صفحة {i}", { i: idx + 1 })}
+                alt={page.simulated ? t("صفحة محاكاة تجريبية {i}", { i: idx + 1 }) : t("صفحة {i}", { i: idx + 1 })}
                 loading="lazy"
                 draggable={false}
                 className="aspect-[3/4] h-36 w-full bg-white object-cover"

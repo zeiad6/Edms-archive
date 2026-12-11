@@ -100,7 +100,7 @@ export function CameraPanel({
             </span>
             <span className="absolute bottom-3 start-1/2 -translate-x-1/2 rtl:translate-x-1/2 rounded-full bg-black/60 px-3 py-1 text-[11px] font-medium text-white backdrop-blur">{t("وجّه المستند داخل الإطار ثم اضغط التقاط")}</span>
           </div>
-      <canvas ref={canvasRef} className="hidden" aria-hidden="true" />
+      <canvas ref={canvasRef} className="hidden" />
 
       {cameraActive ? (
         <>

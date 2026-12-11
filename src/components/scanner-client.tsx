@@ -135,7 +135,7 @@ export function ScannerClient({
     const payloadFor = (dataUrl: string) => {
       const payload = buildSavePayload(fd, dataUrl);
       if (hasSimulatedPages) {
-        payload.description = [SIMULATION_PROVENANCE, payload.description.trim()]
+        payload.description = [t(SIMULATION_PROVENANCE), payload.description.trim()]
           .filter(Boolean)
           .join("\n");
       }
