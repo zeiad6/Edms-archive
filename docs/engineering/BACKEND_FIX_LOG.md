@@ -27,6 +27,8 @@ Authentication (403 unauthenticated), body/ids validation (400), the 50-document
 
 - `bulk-download/__tests__/route.test.ts`: POST with one 8 MiB incompressible document resolves to a 200 ZIP within 5 s **while the body is still unconsumed** (an awaited `finalize()` deadlocks at this size), then the consumed archive's single entry hash matches the payload.
 - `export-selected/__tests__/route.test.ts`: same contract — 8 MiB incompressible payload, POST resolves unconsumed within 5 s, then `documents/big.bin` in the consumed archive is byte-identical.
+- `bulk-download/__tests__/route.test.ts` and `export-selected/__tests__/route.test.ts`: cancelling the unread response body exercises the new `stream.once("close")` path and must not hang the route.
+- `export-selected/__tests__/xlsx-error.test.ts`: a mocked archive failure must reject `buildXlsxBuffer` instead of leaving the awaited promise pending forever.
 
 Per task constraints, no local build or test run was performed; these tests are written, not executed, and no test results are claimed.
 

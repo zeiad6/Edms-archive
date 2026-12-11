@@ -105,6 +105,26 @@ describe("bulk ZIP streams", () => {
     }
   });
 
+  it("stops the archive when the consumer disconnects before reading the response", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "edms-bulk-abort-"));
+    try {
+      const storageKey = join(dir, "small.bin");
+      writeFileSync(storageKey, Buffer.from("bulk-abort"));
+      state.docs = [{ id: 2, originalName: "small.bin", fileName: "small.bin", storageKey, deletedAt: null }];
+
+      const response = await within(POST(request([2])), 5_000);
+      expect(response.status).toBe(200);
+      const body = response.body;
+      if (!body) throw new Error("ZIP response body missing");
+
+      // Cancelling the unread body closes the underlying PassThrough, which is
+      // the exact path that must abort the archive instead of leaving it queued.
+      await within(body.cancel(), 5_000);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("retries disambiguation when the id-suffixed candidate is already used", () => {
     const used = new Set<string>();
     expect(uniqueZipName({ id: 1, originalName: "same-2.pdf", fileName: "same-2.pdf" }, used)).toBe("same-2.pdf");

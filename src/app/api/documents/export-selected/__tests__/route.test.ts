@@ -273,6 +273,26 @@ describe("POST /api/documents/export-selected", () => {
     }
   });
 
+  it("stops the archive when the consumer disconnects before reading the response", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "edms-export-abort-"));
+    try {
+      const file = join(dir, "small.bin");
+      writeFileSync(file, Buffer.from("export-abort"));
+      state.docs = [docFixture({ id: 8, storageKey: file, originalName: "small.bin", fileName: "small.bin" })];
+
+      const response = await within(POST(makeRequest({ ids: [8] })), 5_000);
+      expect(response.status).toBe(200);
+      const body = response.body;
+      if (!body) throw new Error("ZIP response body missing");
+
+      // Cancelling the unread body closes the underlying PassThrough, which is
+      // the exact path that must abort the archive instead of leaving it queued.
+      await within(body.cancel(), 5_000);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("skips document files that are missing or locked instead of failing the export", async () => {
     state.docs = [
       docFixture({ id: 1, storageKey: join(process.cwd(), "does-not-exist.bin") }),
