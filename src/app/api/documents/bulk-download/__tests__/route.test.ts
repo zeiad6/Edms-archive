@@ -81,6 +81,30 @@ describe("bulk ZIP streams", () => {
     }
   });
 
+  it("returns the ZIP response without awaiting finalization of an unconsumed, larger-than-buffer archive", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "edms-bulk-noawait-"));
+    try {
+      // Incompressible and larger than the combined PassThrough + archiver
+      // buffers, so awaiting finalize() before returning would deadlock here.
+      const payload = randomBytes(8 * 1024 * 1024);
+      const storageKey = join(dir, "big.bin");
+      writeFileSync(storageKey, payload);
+      state.docs = [{ id: 1, originalName: "big.bin", fileName: "big.bin", storageKey, deletedAt: null }];
+
+      // The response body is deliberately not consumed before this resolves.
+      const response = await within(POST(request([1])), 5_000);
+      expect(response.status).toBe(200);
+      expect(response.headers.get("content-type")).toBe("application/zip");
+
+      const archive = new AdmZip(Buffer.from(await within(response.arrayBuffer(), 30_000)));
+      const entries = archive.getEntries().filter((entry) => !entry.isDirectory);
+      expect(entries).toHaveLength(1);
+      expect(digest(entries[0].getData())).toBe(digest(payload));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("retries disambiguation when the id-suffixed candidate is already used", () => {
     const used = new Set<string>();
     expect(uniqueZipName({ id: 1, originalName: "same-2.pdf", fileName: "same-2.pdf" }, used)).toBe("same-2.pdf");

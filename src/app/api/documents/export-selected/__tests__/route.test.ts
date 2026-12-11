@@ -251,6 +251,28 @@ describe("POST /api/documents/export-selected", () => {
     }
   });
 
+  it("returns the ZIP response without awaiting finalization of an unconsumed, larger-than-buffer archive", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "edms-export-noawait-"));
+    try {
+      // Incompressible and larger than the combined PassThrough + archiver
+      // buffers, so awaiting finalize() before returning would deadlock here.
+      const payload = randomBytes(8 * 1024 * 1024);
+      const file = join(dir, "big.bin");
+      writeFileSync(file, payload);
+      state.docs = [docFixture({ id: 7, storageKey: file, originalName: "big.bin", fileName: "big.bin" })];
+
+      // The response body is deliberately not consumed before this resolves.
+      const response = await within(POST(makeRequest({ ids: [7] })), 5_000);
+      expect(response.status).toBe(200);
+      expect(response.headers.get("content-type")).toBe("application/zip");
+
+      const archive = new AdmZip(Buffer.from(await within(response.arrayBuffer(), 30_000)));
+      expect(archive.readFile("documents/big.bin")).toEqual(payload);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("skips document files that are missing or locked instead of failing the export", async () => {
     state.docs = [
       docFixture({ id: 1, storageKey: join(process.cwd(), "does-not-exist.bin") }),
