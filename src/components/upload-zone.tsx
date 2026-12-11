@@ -179,10 +179,11 @@ export function UploadForm({
   }, [cancelOcr]);
 
   useEffect(() => {
+    const activeXhrs = activeXhrsRef.current;
     return () => {
       uploadGenerationRef.current += 1;
-      activeXhrsRef.current.forEach((xhr) => xhr.abort());
-      activeXhrsRef.current.clear();
+      activeXhrs.forEach((xhr) => xhr.abort());
+      activeXhrs.clear();
       ocrGenerationRef.current += 1;
       ocrControllerRef.current?.abort();
       filesRef.current.forEach((item) => {

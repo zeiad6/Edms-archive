@@ -201,6 +201,7 @@ export function DocViewer({
   useEffect(() => {
     if (!isPdf(mime)) return;
     let cancelled = false;
+    const canvas = canvasRef.current;
     setPdfLoading(true);
     setPdfError("");
     setPdfDoc(null);
@@ -258,9 +259,9 @@ export function DocViewer({
       renderTaskRef.current = null;
       loadingTaskRef.current = null;
       pdfDocRef.current = null;
-      if (canvasRef.current) {
-        canvasRef.current.width = 1;
-        canvasRef.current.height = 1;
+      if (canvas) {
+        canvas.width = 1;
+        canvas.height = 1;
       }
       void releasePdfViewerResources(resources);
     };
