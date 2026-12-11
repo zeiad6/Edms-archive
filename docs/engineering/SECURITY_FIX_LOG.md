@@ -8,7 +8,7 @@
 
 ## Classification
 
-The finding is a **test fixture** — a deliberately constructed credential-like URL (`https://user:password@example.invalid`) used to exercise the log redaction path. It is not a production secret, not committed to any configuration, and not present in any runtime artifact outside the test. The detector flagged the literal userinfo URL in source; the value has no operational sensitivity.
+The finding is a **test fixture** — a deliberately constructed credential-like userinfo URL used to exercise the log redaction path. It is not a production secret, not committed to any configuration, and not present in any runtime artifact outside the test. The detector flagged the literal userinfo URL in source; the value has no operational sensitivity.
 
 ## Remediation
 
