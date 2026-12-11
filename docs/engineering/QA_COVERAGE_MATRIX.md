@@ -90,7 +90,7 @@
 
 ## 7. Overall QA Health
 
-- **Unit/Integration:** 30% coverage thresholds; 76 test files across vitest, electron, scripts, and Playwright specs. No hosted run is attached to this document yet.
+- **Unit/Integration:** 30% coverage thresholds; 77 test files across vitest, electron, scripts, and Playwright specs. No hosted run is attached to this document yet.
 - **E2E:** 3 meaningful Playwright tests (auth, documents, i18n-a11y); journeys incomplete. The suite is wired into CI for pull requests and pushes to `main`/`master`, but no hosted run has yet been attached to this branch.
 - **Performance:** Workflows defined and artifact-producing; not executed on every push; no regression baseline.
 - **Accessibility:** RTL/LTR switching and axe-core checks confirmed for critical/serious; broader a11y unassessed.
