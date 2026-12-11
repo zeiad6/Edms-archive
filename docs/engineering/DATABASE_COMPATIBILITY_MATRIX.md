@@ -35,7 +35,7 @@
 | v1.0.6 → 1.1.0 | 0 | 5 | Yes (v1.0.6 release) | **UNKNOWN** | Read-only history reports schema blob identical to v1.0.0 family. **No fixture test, no real-installer upgrade test in CI.** |
 | v1.0.7 → 1.1.0 | 0 | 5 | Yes (v1.0.7 release, latest stable) | **UNKNOWN** | **Mandatory** per release gate. No fixture test, no real-installer upgrade test in CI. |
 | v1.1.0 → 1.1.0 (reinstall/upgrade) | 5 | 5 | Yes (current deployed) | **PARTIAL** | `upgrade-safety.test.ts`: double boot preserves all rows/files byte-for-byte. **No real v1.1.0 data fixture test, no WAL preservation proof, no unique-bootstrap security migration test.** |
-| Future `user_version` > 5 → 1.1.0 | >5 | 5 | N/A | **UNKNOWN** | `ensureSchema()` throws before any write (line 392-397 `seed.ts`). **No CI test exercising rejection path with a future-schema fixture.** |
+| Future `user_version` > 5 → 1.1.0 | >5 | 5 | N/A | **PARTIAL** | `src/lib/__tests__/future-schema-rejection.test.ts` now exercises the rejection path, but no hosted run has yet attached evidence for it. |
 
 ---
 
@@ -117,7 +117,7 @@ For each **CONFIRMED** claim, the following GitHub-hosted artifacts must exist:
 1. **Add tag-derived fixtures** for v1.0.0, v1.0.6, v1.0.7 (exact DDL/data from Git tags) to `src/lib/__tests__/fixtures/` and extend `migration-safety.test.ts` to parameterize over them.
 2. **Add Windows installer upgrade tests** in a dedicated workflow (e.g., `.github/workflows/upgrade-compatibility.yml`) that downloads the published `.exe` for v1.0.6, v1.0.7, v1.1.0, installs over a fixture, and runs the manifest comparison.
 3. **Add crash-injection tests** for interrupted migration at every numbered migration and reconciliation step.
-4. **Add future-schema rejection test** with a `user_version = 6` fixture.
+4. **Attach a hosted run for the future-schema rejection test** (`user_version = 6` fixture).
 5. **Add backup/restore round-trip test** into the migration matrix workflow.
 6. **Add `AUTH_SECRET` preservation test** and custom `DATABASE_URL` test.
 7. **Generate and publish pre/post manifests** (JSON with row counts, checksums, schema parity) as CI artifacts for every tested path.

@@ -15,7 +15,7 @@ By owner instruction, **GLM-5.3-Flash** is the primary orchestrator model and St
 | Nemotron 3.5 Super VL 120B A12B | `nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b` | 1,000,000 | yes | yes | NVIDIA API Trial Terms + OpenMDW License 1.1. |
 | Nemotron 3.5 Lightning 30B A3B | `nvidia/nvidia/nemotron-3.5-lightning-30b-a3b` | 262,144 | yes | yes | NVIDIA API Trial Terms + OpenMDW License 1.1. |
 
-All six models above were verified live through successful isolated subagent invocations recorded on 2026-12-11. Rate limits are not published in the catalog; observe and record them during actual use rather than assuming a limit.
+All six models above were verified live through successful isolated subagent invocations on 2026-12-11. This file is the durable record of that verification; the subagent outputs themselves are not stored in the repository. Rate limits are not published in the catalog; observe and record them during actual use rather than assuming a limit.
 
 ## Worktrees and branches
 

@@ -10,12 +10,12 @@
 
 | Category | Status | Confidence | Notes |
 |---|---|---|---|
-| **Critical guards** (`src/app/api/critical-guards.test.ts`, `src/lib/__tests__/session-signing.test.ts`) | CONFIRMED | High | Run via `pnpm test:critical`; cover auth session validation and API hardening. |
-| **Lib tests** (`src/lib/__tests__/`) | CONFIRMED | Medium-High | 30+ test files covering FTS, pagination, OCR, barcode, PDF, CSV import, auth lifecycle, permissions, password, migration safety, search destinations, file validation, tesseract, WIA devices, OCR jobs durability, document text formats, login throttle, Arabic i18n, barcode scanner, scoped pagination authorization, PDF real-engine, upgrade safety, thumbnails, pgp, reports, csv-import, server access. Thresholds set at 30% lines/functions/branches/statements. |
-| **Component tests** (`src/components/__tests__/`) | CONFIRMED | Medium | Includes empty-state, page-error, ui-ux-hardening, trash-client, page-skeleton, reports-client, documents-selection, format-locale, template-validation, OCR polling, search-request, highlight, versions-tab-content, pdf-reliability-helpers, viewer-controls. |
+| **Critical guards** (`src/app/api/critical-guards.test.ts`, `src/lib/__tests__/session-signing.test.ts`) | CONFIRMED | High | Run via `npm run test:critical`; cover auth session validation and API hardening. |
+| **Lib tests** (`src/lib/__tests__/`) | CONFIRMED | Medium-High | 29 test files covering FTS, pagination, OCR, barcode, PDF, CSV import, auth lifecycle, permissions, password, migration safety, search destinations, file validation, tesseract, WIA devices, OCR jobs durability, document text formats, login throttle, Arabic i18n, barcode scanner, scoped pagination authorization, PDF real-engine, upgrade safety, thumbnails, pgp, reports, csv-import, server access, and future-schema rejection. Thresholds set at 30% lines/functions/branches/statements. |
+| **Component tests** (`src/components/**`) | CONFIRMED | Medium | Includes empty-state, page-error, ui-ux-hardening, trash-client, page-skeleton, reports-client, documents-selection, format-locale, template-validation, OCR polling, search-request, highlight, versions-tab-content, pdf-reliability-helpers, viewer-controls, doc-viewer cleanup, and upload cancellation. |
 | **Action tests** (`src/actions/__tests__/`) | CONFIRMED | Medium | Approvals workflow, notifications, documents hardening, users. |
 | **API route tests** (`src/app/api/*/__tests__/`) | CONFIRMED | Medium | Backup-restore safety, phase1-2-3 hardening, restore-upload-token, backup-restore, folder route, quick folder, documents export-selected (manifest, xlsx), import-csv, phase1-2-3 hardening. |
-| **Electron main tests** (`electron/main.test.cjs`) | CONFIRMED | Medium | 27 tests covering loopback IPC, exact health identity, external navigation approval, secure migration, secure deletion, manifest shape, formatVersion, storage/scripts restore, configPath rejection, incomplete journal rollback, rollback failure, symlink rejection, missing staged database, subsequent restore cleanup, AUTH_SECRET upgrade, startup log redaction, streaming redaction, credential-store cleanup. |
+| **Electron main tests** (`electron/main.test.cjs`) | CONFIRMED | Medium | 18 top-level tests (17 executed, 1 skipped on Windows) covering loopback IPC, exact health identity, external navigation approval, secure migration, secure deletion, manifest shape, formatVersion, storage/scripts restore, configPath rejection, incomplete journal rollback, rollback failure, symlink rejection, missing staged database, subsequent restore cleanup, AUTH_SECRET upgrade, startup log redaction, streaming redaction, credential-store cleanup. |
 | **Script tests** (`scripts/workspace-file.test.mjs`) | CONFIRMED | Medium | CI report path containment and outside-rejection tests. |
 | **Overall coverage thresholds** | PARTIAL | Medium | Vitest reports 30% thresholds but actual coverage % is not tracked in CI; baseline not enforced. |
 | **Coverage gap summary** | UNKNOWN | Medium | No CI job publishes coverage reports or compares against a baseline. |
@@ -82,7 +82,7 @@
 
 | Label | Meaning | Usage |
 |---|---|---|
-| `CONFIRMED` | Test exists, runs, and passes (or covers the scenario adequately). | Unit tests, electron main tests, i18n-a11y E2E, auth setup, backup verification. |
+| `CONFIRMED` | Deterministic gate exists in the tree; hosted run evidence must be read from the run URL separately. | Unit tests, electron main tests, i18n-a11y E2E, auth setup, backup verification. |
 | `PARTIAL` | Test exists but has gaps (missing variations, edge cases, or not integrated into CI). | Coverage thresholds, some E2E journeys, performance artifact generation. |
 | `UNKNOWN` | No test or evidence found for this scenario. | Many E2E journeys, performance regression detection, accessibility beyond RTL, failure-recovery simulations. |
 
@@ -90,8 +90,8 @@
 
 ## 7. Overall QA Health
 
-- **Unit/Integration:** Well-structured test suite with 30% coverage thresholds; ~150 test files across vitest, electron, and scripts.
-- **E2E:** 3 meaningful Playwright tests (auth, documents, i18n-a11y); journeys incomplete; tests are skipped in CI (not passed).
+- **Unit/Integration:** 30% coverage thresholds; 76 test files across vitest, electron, scripts, and Playwright specs. No hosted run is attached to this document yet.
+- **E2E:** 3 meaningful Playwright tests (auth, documents, i18n-a11y); journeys incomplete. The suite is wired into CI for pull requests and pushes to `main`/`master`, but no hosted run has yet been attached to this branch.
 - **Performance:** Workflows defined and artifact-producing; not executed on every push; no regression baseline.
 - **Accessibility:** RTL/LTR switching and axe-core checks confirmed for critical/serious; broader a11y unassessed.
 - **Failure Recovery:** Electron tests model some restore-interruption scenarios; E2E failure-recovery absent.
