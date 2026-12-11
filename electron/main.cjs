@@ -409,6 +409,7 @@ const RESTORE_JOURNAL_KEYS = [
   "manifest",
   "manifestHash",
   "operationId",
+  "parts",
   "rollbackDir",
   "stagingDir",
   "state",
