@@ -1073,8 +1073,11 @@ export async function buildXlsxBuffer(
   const parts = buildXlsxParts(rows, opts);
   const archive = new ZipArchive({ zlib: { level: 6 } });
   const pass = new PassThrough();
-  archive.on("error", () => {
-    pass.destroy();
+  archive.on("error", (error) => {
+    // Destroy with the error so `pass` emits "error" and the awaited promise
+    // below rejects; destroying without it would leave the promise pending
+    // forever and hang the route that awaits this buffer.
+    pass.destroy(error);
   });
   archive.pipe(pass);
 

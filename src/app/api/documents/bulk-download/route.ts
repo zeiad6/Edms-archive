@@ -70,6 +70,10 @@ export async function POST(request: NextRequest) {
     stream.destroy(error);
   });
   archive.pipe(stream);
+  // A client that disconnects before consuming the archive must not leave the
+  // archiver queue writing entries into a dead stream (resource exhaustion).
+  // After a fully written archive `abort()` is a no-op (already finalized).
+  stream.once("close", () => archive.abort());
 
   const usedNames = new Set<string>();
   for (const doc of accessible) {
