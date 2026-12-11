@@ -283,8 +283,9 @@ describe("future-schema rejection (user_version > TARGET_SCHEMA_VERSION)", () =>
     const { createClient } = await import("@libsql/client");
     const verifyClient = createClient({ url: `file:${dbFile}` });
     try {
-      const rows = (await verifyClient.execute("PRAGMA user_version")) as Array<{ user_version?: number }>;
-      expect(Number(rows[0]?.user_version ?? 0)).toBe(6);
+      const result = await verifyClient.execute("PRAGMA user_version");
+      const userVersion = Number(Object.values(result.rows[0] ?? {})[0] ?? 0);
+      expect(userVersion).toBe(6);
     } finally {
       verifyClient.close();
     }
