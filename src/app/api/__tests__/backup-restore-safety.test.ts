@@ -107,9 +107,11 @@ function liveFiles(dbFile: string): Record<string, string | null> {
   const result: Record<string, string | null> = {};
   // Readers may update WAL-index locking bytes in SHM; DB/WAL payload bytes and
   // continued SHM presence are the relevant non-destructive restore invariant.
+  // A zero-length WAL carries no committed frames and is equivalent to absent
+  // for this data-preservation check.
   for (const suffix of ["", "-wal"]) {
     const file = `${dbFile}${suffix}`;
-    result[suffix || "main"] = existsSync(file)
+    result[suffix || "main"] = existsSync(file) && statSync(file).size > 0
       ? createHash("sha256").update(readFileSync(file)).digest("hex")
       : null;
   }

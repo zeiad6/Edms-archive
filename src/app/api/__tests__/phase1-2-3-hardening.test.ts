@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, it, expect, vi, beforeAll, afterAll } from "vitest";
 import { NextRequest } from "next/server";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -35,6 +35,39 @@ beforeAll(async () => {
   vi.stubEnv("EDMS_STORAGE_DIR", storageDir);
   const { ensureSeeded } = await import("@/lib/seed");
   await ensureSeeded();
+
+  // This suite must not depend on demo content. Insert deterministic PDF/SVG
+  // documents and their real storage files so the range and FTS checks are
+  // exercised against known fixtures.
+  const { db } = await import("@/db");
+  const { documents, users } = await import("@/db/schema");
+  const [adminUser] = await db.select().from(users).limit(1);
+  mkdirSync(path.join(storageDir, "fixtures"), { recursive: true });
+  writeFileSync(path.join(storageDir, "fixtures", "sample.pdf"), Buffer.from("%PDF-1.7\nfixture"));
+  writeFileSync(path.join(storageDir, "fixtures", "sample.svg"), "<svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"1\" height=\"1\" /></svg>");
+  await db.insert(documents).values([
+    {
+      title: "الهيكل التنظيمي",
+      contentText: "الهيكل التنظيمي",
+      storageKey: "fixtures/sample.pdf",
+      originalName: "sample.pdf",
+      fileName: "sample.pdf",
+      mimeType: "application/pdf",
+      fileSize: 16,
+      uploadedById: adminUser.id,
+      departmentId: adminUser.departmentId,
+    },
+    {
+      title: "SVG fixture",
+      storageKey: "fixtures/sample.svg",
+      originalName: "sample.svg",
+      fileName: "sample.svg",
+      mimeType: "image/svg+xml",
+      fileSize: 64,
+      uploadedById: adminUser.id,
+      departmentId: adminUser.departmentId,
+    },
+  ]);
 });
 
 afterAll(() => {
