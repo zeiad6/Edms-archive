@@ -1,7 +1,8 @@
 import { readFileSync, writeFileSync } from "node:fs";
+import { workspaceFile } from "./workspace-file.mjs";
 
-const input = process.argv[2] || "sbom-npm.json";
-const output = process.argv[3] || "sbom-license-report.json";
+const input = workspaceFile(process.argv[2], "sbom-npm.json");
+const output = workspaceFile(process.argv[3], "sbom-license-report.json");
 const sbom = JSON.parse(readFileSync(input, "utf8"));
 const components = sbom.components ?? sbom.packages ?? [];
 const strongCopyleft = /(?:^|\W)(?:A?GPL)(?:-|\s|$)/i;
@@ -9,7 +10,7 @@ const records = components.map((component) => {
   const licenses = (component.licenses ?? []).map((entry) => entry.license?.id ?? entry.license?.name ?? entry.expression ?? entry.name ?? "UNKNOWN");
   if (licenses.length === 0 && component.license) licenses.push(component.license);
   const expression = licenses.join(" OR ") || "UNKNOWN";
-  const alternatives = expression.split(/\s+OR\s+/i).map((value) => value.trim());
+  const alternatives = expression.toUpperCase().split(" OR ").map((value) => value.trim());
   const acceptableAlternative = alternatives.some((value) => !strongCopyleft.test(value));
   return {
     name: component.name ?? component.package?.name ?? "unknown",

@@ -178,11 +178,11 @@ export function Shell({
   const [switcherUsers, setSwitcherUsers] = useState<ShellUser[]>(users);
   const [loadingUsers, setLoadingUsers] = useState(false);
   const [isMobile, setIsMobile] = useState(false);
-  const sidebarRef = useRef<HTMLElement>(null);
+  const sidebarRef = useRef<HTMLDialogElement>(null);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   const closeSidebarButtonRef = useRef<HTMLButtonElement>(null);
   const accountButtonRef = useRef<HTMLButtonElement>(null);
-  const accountPanelRef = useRef<HTMLDivElement>(null);
+  const accountPanelRef = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
     const media = window.matchMedia("(max-width: 1023px)");

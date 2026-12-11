@@ -23,7 +23,7 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: npm
-      - run: npm ci --include=optional
+      - run: npm ci --include=optional --ignore-scripts
       - name: Benchmark temporary rebuild versus persistent FTS with correctness checks
         run: node scripts/benchmark-search.mjs --documents=10000 --iterations=7 --output=search-benchmark.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -41,7 +41,7 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: npm
-      - run: npm ci --include=optional
+      - run: npm ci --include=optional --ignore-scripts
       - name: Analyze production build
         env:
           AUTH_SECRET: build-only-placeholder-not-a-real-secret-0123456789abcdef

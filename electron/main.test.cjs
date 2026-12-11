@@ -398,3 +398,92 @@ test("ordinary AUTH_SECRET upgrade keeps the prior effective value and file byte
   assert.equal(ensure(), "ordinary-upgrade-secret");
   assert.equal(fs.readFileSync(file, "utf8"), "ordinary-upgrade-secret\n");
 });
+
+test("AUTH_SECRET cleanup failure preserves the primary persistence error", (t) => {
+  const { context, userData } = loadMain(t, { packaged: true });
+  const primary = new Error("primary rename failure");
+  const cleanup = new Error("secondary unlink failure");
+  const originalRename = fs.renameSync;
+  const originalUnlink = fs.unlinkSync;
+  fs.renameSync = () => { throw primary; };
+  fs.unlinkSync = () => { throw cleanup; };
+  try {
+    const persist = evaluate(context, "persistAuthSecret");
+    assert.throws(
+      () => persist(path.join(userData, "auth_secret"), "test-only-candidate"),
+      (error) => {
+        assert.equal(error, primary);
+        assert.equal(error.cleanupError, cleanup);
+        return true;
+      }
+    );
+  } finally {
+    fs.renameSync = originalRename;
+    fs.unlinkSync = originalUnlink;
+  }
+});
+
+test("startup log redaction removes the effective child secret and credential fields", (t) => {
+  const { context } = loadMain(t, { packaged: true });
+  const previousSecret = process.env.AUTH_SECRET;
+  process.env.AUTH_SECRET = "inherited-but-not-the-effective-secret";
+  const effectiveSecret = "persisted-effective-child-secret-123456789";
+  evaluate(context, `activeAuthSecret = ${JSON.stringify(effectiveSecret)}`);
+  try {
+    const redact = evaluate(context, "redactSensitiveLog");
+    const loopbackToken = evaluate(context, "LOOPBACK_TOKEN");
+    const output = redact(
+      `AUTH_SECRET=${effectiveSecret} inherited=${process.env.AUTH_SECRET} SESSION=session-value ` +
+      `Authorization: Bearer bearer-value https://user:password@example.invalid ${loopbackToken}`
+    );
+    assert.equal(output.includes(effectiveSecret), false);
+    assert.equal(output.includes(process.env.AUTH_SECRET), false);
+    assert.equal(output.includes("session-value"), false);
+    assert.equal(output.includes("bearer-value"), false);
+    assert.equal(output.includes("user:password"), false);
+    assert.equal(output.includes(loopbackToken), false);
+  } finally {
+    if (previousSecret === undefined) delete process.env.AUTH_SECRET;
+    else process.env.AUTH_SECRET = previousSecret;
+  }
+});
+
+test("streaming redaction reconstructs chunks before emitting secrets", (t) => {
+  const { context } = loadMain(t, { packaged: true });
+  const effectiveSecret = "persisted-stream-secret-123456789";
+  evaluate(context, `activeAuthSecret = ${JSON.stringify(effectiveSecret)}`);
+  const writes = [];
+  const createStream = evaluate(context, "createRedactedLogStream");
+  const stream = createStream((text) => writes.push(text));
+  stream.push("Authorization: Bea");
+  stream.push("rer bearer-value\nraw-secret-prefix=");
+  stream.push(effectiveSecret.slice(0, 12));
+  stream.push(effectiveSecret.slice(12));
+  stream.flush();
+
+  const output = writes.join("");
+  assert.equal(output.includes("bearer-value"), false);
+  assert.equal(output.includes(effectiveSecret), false);
+  assert.equal(output.includes("raw-secret-prefix=[redacted-secret]"), true);
+});
+
+test("credential-store cleanup failure preserves the primary write error", (t) => {
+  const { context, userData } = loadMain(t, { packaged: true });
+  const primary = new Error("primary credential rename failure");
+  const cleanup = new Error("secondary credential unlink failure");
+  const fsImpl = {
+    ...fs,
+    renameSync: () => { throw primary; },
+    unlinkSync: () => { throw cleanup; },
+  };
+  const Store = evaluate(context, "SecureUsernameStore");
+  const store = new Store({ baseDir: userData, safeStorage: {}, fsImpl });
+  assert.throws(
+    () => store.writeVerified({}),
+    (error) => {
+      assert.equal(error, primary);
+      assert.equal(error.cleanupError, cleanup);
+      return true;
+    }
+  );
+});

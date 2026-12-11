@@ -23,7 +23,7 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: npm
-      - run: npm ci --include=optional
+      - run: npm ci --include=optional --ignore-scripts
       - name: Production dependency audit
         run: |
           set -o pipefail

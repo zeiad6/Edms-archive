@@ -197,6 +197,7 @@ export function SearchDestinations({
           const Icon = destination.icon;
           const active = index === activeIndex;
           return (
+            // NOSONAR typescript:S1082 -- aria-activedescendant keeps DOM focus on the owning combobox; its keydown handler performs arrow/Enter navigation.
             <li
               id={destinationOptionId(destination.path)}
               key={destination.path}

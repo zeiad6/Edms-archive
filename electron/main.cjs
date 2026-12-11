@@ -23,6 +23,7 @@ const path = require("path");
 const net = require("net");
 const crypto = require("crypto");
 const { pathToFileURL } = require("url");
+const { StringDecoder } = require("string_decoder");
 
 // Session cookie name — MUST mirror SESSION_COOKIE in src/lib/session.ts.
 const SESSION_COOKIE = "edms_uid";
@@ -46,9 +47,70 @@ let win = null;
 let activePort = null;
 let isQuitting = false;
 let pendingRestoreCompletion = null;
+let activeAuthSecret = null;
+const MAX_CHILD_LOG_BUFFER_CHARS = 64 * 1024;
 
-function redactLoopbackToken(value) {
-  return String(value).split(LOOPBACK_TOKEN).join("[redacted-loopback-token]");
+function redactSensitiveLog(value) {
+  let text = String(value);
+  const secrets = new Set([LOOPBACK_TOKEN, activeAuthSecret, process.env.EDMS_LOOPBACK_TOKEN, process.env.AUTH_SECRET]);
+  for (const secret of secrets) {
+    if (typeof secret === "string" && secret.length >= 8) {
+      text = text.split(secret).join("[redacted-secret]");
+    }
+  }
+  return text
+    .replace(/(\b(?:AUTH_SECRET|EDMS_LOOPBACK_TOKEN|PASSWORD|TOKEN|SECRET|SESSION|edms_uid)\b["']?\s*[:=]\s*["']?)[^\s,"'}\]]+/gi, "$1[redacted]")
+    .replace(/(\b(?:proxy-)?authorization\s*[:=]\s*(?:bearer|basic)\s+)[^\s,"']+/gi, "$1[redacted]")
+    .replace(/(\/\/)[^/\s:@]+:[^/\s@]+@/g, "$1[redacted-credentials]@");
+}
+
+/** Buffer child output through line boundaries so split secrets never reach a log sink. */
+function createRedactedLogStream(write) {
+  const decoder = new StringDecoder("utf8");
+  let pending = "";
+  let discarding = false;
+
+  function emitCompleteLines() {
+    let newline = pending.indexOf("\n");
+    while (newline >= 0) {
+      const line = pending.slice(0, newline + 1);
+      pending = pending.slice(newline + 1);
+      write(redactSensitiveLog(line));
+      newline = pending.indexOf("\n");
+    }
+  }
+
+  return {
+    push(chunk) {
+      const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk));
+      const text = decoder.write(bytes);
+      if (discarding) {
+        const newline = text.indexOf("\n");
+        if (newline < 0) return;
+        discarding = false;
+        pending = text.slice(newline + 1);
+      } else {
+        pending += text;
+      }
+      emitCompleteLines();
+      if (pending.length > MAX_CHILD_LOG_BUFFER_CHARS) {
+        pending = "";
+        discarding = true;
+        write("[redacted incomplete log line dropped]\n");
+      }
+    },
+    flush() {
+      if (discarding) {
+        decoder.end();
+        pending = "";
+        discarding = false;
+        return;
+      }
+      pending += decoder.end();
+      if (pending) write(redactSensitiveLog(pending));
+      pending = "";
+    },
+  };
 }
 
 // These validators intentionally live in main.cjs: the packaging pipeline
@@ -128,7 +190,7 @@ function isAuthorizedIpcEvent(event, expectedWebContents, port) {
 
 function isExpectedHealthIdentity(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  const keys = Object.keys(value).sort();
+  const keys = Object.keys(value).sort((a, b) => a.localeCompare(b));
   return (
     keys.length === 2 &&
     keys[0] === "ok" &&
@@ -170,15 +232,13 @@ function userDataDir() {
 
 // ---------------------------------------------------------------------------
 // Startup diagnostics are best-effort and never intentionally include health
-// response bodies or credentials. Loopback-token redaction also covers a child
-// or renderer that echoes the request header.
+// response bodies or credentials. Redaction covers the active secrets, common
+// credential fields, authorization headers and URL userinfo before either sink.
 // ---------------------------------------------------------------------------
 function logStartup(msg) {
-  const line = `[${new Date().toISOString()}] ${redactLoopbackToken(msg)}`;
+  const line = `[${new Date().toISOString()}] ${redactSensitiveLog(msg)}`;
   try {
-    // NOSONAR jssecurity:S8689 -- this logger is the single redaction boundary;
-    // tokens and credential material are removed before any stdout/file write.
-    console.log(line);
+    console.log(line); // NOSONAR jssecurity:S8689 -- the complete line is redacted immediately above; do not bypass redactSensitiveLog.
   } catch { /* stdout closed — the file is the durable record */ }
   try {
     const dir = path.join(baseUserData(), "logs");
@@ -219,11 +279,24 @@ function readExistingAuthSecret(file) {
   }
 }
 
+function preserveCleanupFailure(failure, cleanupError, message) {
+  if (failure === null || failure === undefined) return new Error(message, { cause: cleanupError });
+  if (typeof failure === "object") {
+    if (!failure.cleanupError) failure.cleanupError = cleanupError;
+    return failure;
+  }
+  const combined = new Error(message, { cause: failure });
+  combined.cleanupError = cleanupError;
+  return combined;
+}
+
 function persistAuthSecret(file, candidate) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tempFile = `${file}.${process.pid}.${crypto.randomBytes(12).toString("hex")}.tmp`;
   let fd = null;
   let renamed = false;
+  let existingValue = null;
+  let failure = null;
   try {
     fd = fs.openSync(tempFile, "wx", 0o600);
     fs.writeFileSync(fd, candidate, { encoding: "utf8" });
@@ -234,22 +307,28 @@ function persistAuthSecret(file, candidate) {
     // Do not overwrite a value created by another launcher while the temporary
     // file was being written. The single-instance lock is the normal guard;
     // this second check also preserves an operator-installed secret.
-    const existing = readExistingAuthSecret(file);
-    if (existing !== null) return existing;
-    fs.renameSync(tempFile, file);
-    renamed = true;
-  } finally {
-    if (fd !== null) {
-      try { fs.closeSync(fd); } catch { /* preserve the primary error */ }
+    existingValue = readExistingAuthSecret(file);
+    if (existingValue === null) {
+      fs.renameSync(tempFile, file);
+      renamed = true;
     }
-    if (!renamed) {
-      try { fs.unlinkSync(tempFile); } catch (err) {
-        if (!err || err.code !== "ENOENT") {
-          throw new Error("could not remove an incomplete AUTH_SECRET temporary file");
-        }
+  } catch (err) {
+    failure = err;
+  }
+  if (fd !== null) {
+    try { fs.closeSync(fd); } catch (err) {
+      failure = preserveCleanupFailure(failure, err, "could not close an incomplete AUTH_SECRET temporary file");
+    }
+  }
+  if (!renamed) {
+    try { fs.unlinkSync(tempFile); } catch (err) {
+      if (!err || err.code !== "ENOENT") {
+        failure = preserveCleanupFailure(failure, err, "could not remove an incomplete AUTH_SECRET temporary file");
       }
     }
   }
+  if (failure !== null) throw failure;
+  if (existingValue !== null) return existingValue;
 
   const persisted = readExistingAuthSecret(file);
   if (persisted === null) throw new Error("AUTH_SECRET creation did not persist a value");
@@ -613,7 +692,7 @@ function restoreRuntime(dataDir, overrides = {}) {
 
 function exactObjectKeys(value, keys) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  const actual = Object.keys(value).sort();
+  const actual = Object.keys(value).sort((a, b) => a.localeCompare(b));
   return actual.length === keys.length && actual.every((key, index) => key === keys[index]);
 }
 
@@ -763,7 +842,7 @@ function validateRestoreJournal(journal, runtime, currentManifest = null) {
     !Array.isArray(journal.appliedParts) ||
     new Set(journal.appliedParts).size !== journal.appliedParts.length ||
     Array.from(journal.appliedParts).some((part) => !manifestInfo.parts.includes(part)) ||
-    !exactObjectKeys(journal.backups, [...manifestInfo.parts].sort())
+    !exactObjectKeys(journal.backups, [...manifestInfo.parts].sort((a, b) => a.localeCompare(b)))
   ) {
     throw new Error("restore journal selected-part state is invalid");
   }
@@ -1387,7 +1466,8 @@ async function bootNext(port) {
   // Canonicalize the exact live path used by the restore hook, including a
   // custom basename supplied through DATABASE_URL.
   env.DATABASE_URL = pathToFileURL(dbFile).href;
-  env.AUTH_SECRET = ensureAuthSecret();
+  activeAuthSecret = ensureAuthSecret();
+  env.AUTH_SECRET = activeAuthSecret;
   env.EDMS_LOOPBACK_TOKEN = LOOPBACK_TOKEN;
 
   // Bundled Tesseract: the child runs with ELECTRON_RUN_AS_NODE, so resources
@@ -1415,10 +1495,16 @@ async function bootNext(port) {
     stdio: ["ignore", "pipe", "pipe"],
     windowsHide: true,
   });
-  serverProcess.stdout.on("data", (d) => process.stdout.write(`[next] ${redactLoopbackToken(d)}`));
-  serverProcess.stderr.on("data", (d) => {
-    process.stderr.write(`[next-err] ${redactLoopbackToken(d)}`);
-    logStartup(`[next-err] ${String(d).trimEnd()}`);
+  const stdoutLog = createRedactedLogStream((text) => process.stdout.write(`[next] ${text}`));
+  const stderrLog = createRedactedLogStream((text) => {
+    process.stderr.write(`[next-err] ${text}`);
+    logStartup(`[next-err] ${text.trimEnd()}`);
+  });
+  serverProcess.stdout.on("data", stdoutLog.push);
+  serverProcess.stderr.on("data", stderrLog.push);
+  serverProcess.once("close", () => {
+    stdoutLog.flush();
+    stderrLog.flush();
   });
   serverProcess.on("error", (err) => logStartup(`[next] spawn error: ${err.message}`));
   serverProcess.on("exit", (code, signal) => {
@@ -1799,6 +1885,7 @@ class SecureUsernameStore {
       .toString("hex")}.tmp`;
     let fd = null;
     let renamed = false;
+    let failure = null;
     try {
       fd = this.fs.openSync(tempFile, "wx", 0o600);
       this.fs.writeFileSync(fd, serialized, { encoding: "utf8" });
@@ -1807,18 +1894,22 @@ class SecureUsernameStore {
       fd = null;
       this.fs.renameSync(tempFile, this.primaryFile);
       renamed = true;
-    } finally {
-      if (fd !== null) {
-        try { this.fs.closeSync(fd); } catch { /* preserve the primary error */ }
+    } catch (err) {
+      failure = err;
+    }
+    if (fd !== null) {
+      try { this.fs.closeSync(fd); } catch (err) {
+        failure = preserveCleanupFailure(failure, err, "could not close an incomplete credential-store write");
       }
-      if (!renamed) {
-        try { this.fs.unlinkSync(tempFile); } catch (err) {
-          if (!err || err.code !== "ENOENT") {
-            throw new Error("could not clean up an incomplete credential-store write");
-          }
+    }
+    if (!renamed) {
+      try { this.fs.unlinkSync(tempFile); } catch (err) {
+        if (!err || err.code !== "ENOENT") {
+          failure = preserveCleanupFailure(failure, err, "could not clean up an incomplete credential-store write");
         }
       }
     }
+    if (failure !== null) throw failure;
 
     const verified = this.readStore(this.primaryFile);
     if (!verified.exists || verified.dirty || !sameStore(verified.store, clean)) {
@@ -1931,7 +2022,7 @@ function registerIpc() {
       store.setUsername(value);
       return true;
     } catch (err) {
-      console.error("[main] secure username set failed:", redactLoopbackToken(err.message));
+      console.error("[main] secure username set failed:", redactSensitiveLog(err.message));
       return false;
     }
   });
@@ -1940,7 +2031,7 @@ function registerIpc() {
       if (!authorized(event)) return null;
       return store.getUsername();
     } catch (err) {
-      console.error("[main] secure username get failed:", redactLoopbackToken(err.message));
+      console.error("[main] secure username get failed:", redactSensitiveLog(err.message));
       return null;
     }
   });
@@ -1952,7 +2043,7 @@ function registerIpc() {
     } catch (err) {
       // In particular, canonical rename and legacy unlink/verification errors
       // return false; deletion is never reported as successful on a best effort.
-      console.error("[main] secure username delete failed:", redactLoopbackToken(err.message));
+      console.error("[main] secure username delete failed:", redactSensitiveLog(err.message));
       return false;
     }
   });
@@ -1988,8 +2079,8 @@ if (!gotLock) {
       await createWindow(url);
       logStartup("boot: window created, app is up");
     } catch (err) {
-      logStartup(`boot: FAILED — ${redactLoopbackToken((err && err.stack) || err)}`);
-      console.error("[main] startup failed:", redactLoopbackToken((err && err.stack) || err));
+      logStartup(`boot: FAILED — ${redactSensitiveLog((err && err.stack) || err)}`);
+      console.error("[main] startup failed:", redactSensitiveLog((err && err.stack) || err));
 
       // Recovery copies run only while Next is stopped. Await the child before
       // presenting guidance after a health, verification or cleanup failure.
@@ -2069,7 +2160,7 @@ if (!gotLock) {
       });
       autoUpdater.on("update-not-available", () => console.log("[updater] up to date"));
       autoUpdater.on("error", (e) => {
-        console.log(`[updater] check failed (quiet): ${redactLoopbackToken(e && e.message)}`);
+        console.log(`[updater] check failed (quiet): ${redactSensitiveLog(e && e.message)}`);
       });
       const check = () => {
         if (isQuitting) return;
@@ -2079,7 +2170,7 @@ if (!gotLock) {
       setInterval(check, 6 * 60 * 60 * 1000);
       console.log("[updater] GitHub update checks enabled");
     } catch (e) {
-      console.error("[updater] init failed:", redactLoopbackToken(e.message));
+      console.error("[updater] init failed:", redactSensitiveLog(e.message));
     }
   });
 

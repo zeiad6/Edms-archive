@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { randomUUID } from "node:crypto";
+import { randomInt, randomUUID } from "node:crypto";
 import { readFile, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -60,7 +60,7 @@ export async function GET() {
   }
 
   // Fallback: generated sample page (offline, no hardware needed).
-  const n = Math.floor(Math.random() * 9000) + 1000;
+  const n = randomInt(1000, 10_000);
   const docNumber = `SIM-${new Date().getFullYear()}-${n}`;
   const svg = makeScanSvg({
     title: "صفحة تجريبية من محاكاة المسح",

@@ -1,9 +1,10 @@
 import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { gzipSync } from "node:zlib";
+import { workspaceFile } from "./workspace-file.mjs";
 
-const root = process.argv[2] || ".next/static";
-const output = process.argv[3] || "bundle-sizes.json";
+const root = workspaceFile(process.argv[2], ".next/static");
+const output = workspaceFile(process.argv[3], "bundle-sizes.json");
 const files = [];
 function walk(dir) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {

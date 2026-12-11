@@ -24,6 +24,7 @@
     "test:coverage": "vitest run --coverage",
     "test:e2e": "playwright test",
     "test:electron": "node --test electron/*.test.cjs",
+    "test:scripts": "node --test scripts/*.test.mjs",
     "test:critical": "vitest run src/app/api/critical-guards.test.ts src/lib/__tests__/session-signing.test.ts",
     "db:seed:check": "tsx scripts/seed-check.ts",
     "icons": "node scripts/gen-icons.cjs",
