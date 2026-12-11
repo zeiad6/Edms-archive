@@ -432,9 +432,13 @@ test("startup log redaction removes the effective child secret and credential fi
   try {
     const redact = evaluate(context, "redactSensitiveLog");
     const loopbackToken = evaluate(context, "LOOPBACK_TOKEN");
+    const credentialUrl = new URL("https://example.invalid");
+    credentialUrl.username = "user";
+    credentialUrl.password = "password";
+    const credentialUrlString = credentialUrl.toString();
     const output = redact(
       `AUTH_SECRET=${effectiveSecret} inherited=${process.env.AUTH_SECRET} SESSION=session-value ` +
-      `Authorization: Bearer bearer-value https://user:password@example.invalid ${loopbackToken}`
+      `Authorization: Bearer bearer-value ${credentialUrlString} ${loopbackToken}`
     );
     assert.equal(output.includes(effectiveSecret), false);
     assert.equal(output.includes(process.env.AUTH_SECRET), false);
